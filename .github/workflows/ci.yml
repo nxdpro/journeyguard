@@ -45,7 +45,7 @@ jobs:
       - name: Demo journeys pass inside the image
         run: |
           docker run -d --name demo -p 8080:8080 --shm-size=1g journeyguard:ci demo --host 0.0.0.0
-          for i in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null 2>&1 && break; sleep 2; done
+          for _ in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null 2>&1 && break; sleep 2; done
           docker logs demo > demo.log 2>&1; cat demo.log
           curl -fsS localhost:8080/healthz
           # The healthy shop: all three journeys pass. The broken shop: the checkout failure is caught.

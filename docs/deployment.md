@@ -47,7 +47,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOURNEYGUARD_DATA_DIR
   ghcr.io/nxdpro/journeyguard check https://shop.example.com --lang el --report /out/report.html
 ```
 
-`--json` prints the detection and every result as JSON; `--send-test-message` really submits the contact form once. This is the quickest way to run a free health check for a prospect or a new client, with their permission.
+`--json` prints the detection and every result as JSON (when the address cannot be opened at all, a document with `unreachable` and the reason; when what you gave is not a web address, the same document with `invalid` in its place); `--send-test-message` really submits the contact form once. This is the quickest way to run a free health check for a prospect or a new client, with their permission.
 
 ## Node.js with systemd
 
@@ -109,6 +109,10 @@ Cron starts with an almost empty environment, so point at the browsers yourself 
 Alerts still fire on state changes because state is stored in `dataDir`. To browse the results, serve the dashboard separately (it only reads the data folder): `node app/dist/src/bin.js serve --config journeyguard.yml`.
 
 Two things only the long-running `start` can do: the "JourneyGuard cannot run checks" alert (with cron, watch for exit code 2 instead, for example with your cron's mail), and a meaningful `/healthz` (under `serve` it always answers 200, because `serve` cannot see whether cron is still running).
+
+## GitHub Actions instead of a server
+
+With a GitHub account you do not need a server at all: a scheduled workflow runs the checks on GitHub's machines, attaches the HTML report to each run and fails, so GitHub notifies you, when a journey breaks. [GitHub Action](github-action.md) has a workflow to copy, every input, and what to expect from scheduled runs.
 
 ## CI: smoke-test every deploy
 

@@ -1,0 +1,15 @@
+# Used only by .github/workflows/action-selftest.yml: the bundled demo shop, started on the runner.
+# The address comes from the environment, which proves that variables reach the container.
+settings:
+  language: en
+  timeout: 10s
+  retries: 0
+sites:
+  - name: Demo shop
+    url: ${DEMO_SHOP_URL}
+    journeys:
+      - preset: woocommerce
+      - preset: contact-form
+        options: { path: /contact/ }
+      - preset: website
+        options: { ssl: false }

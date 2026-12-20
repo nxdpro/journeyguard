@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **GitHub Action**: check a shop on a schedule from a GitHub repository, with a few lines of workflow and no server. The step fails when a journey breaks or the site does not answer, the HTML report is attached to the run, and a result table appears on the run page in English, Greek or Spanish. A check that a firewall or a CAPTCHA kept out is reported as *not tested*, never as working. See the [GitHub Action guide](https://github.com/nxdpro/journeyguard/blob/main/docs/github-action.md) ([#9](https://github.com/nxdpro/journeyguard/issues/9)).
+
+### Changed
+- `check --json` and `run --json` print exactly one JSON document on standard output; the "report written" note now goes to standard error.
+- `check --json` answers with a document when the address cannot be opened (`unreachable`) or is not a web address (`invalid`), so a program can tell an outage from a mistake.
+
 ## [0.1.1] - 2026-11-08
 
 Fewer false alarms, a Spanish translation and clearer firewall advice. Upgrading from 0.1.0 needs no changes to your configuration.

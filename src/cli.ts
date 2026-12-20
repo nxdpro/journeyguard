@@ -209,7 +209,7 @@ async function load(file: string, overrides: { headed?: boolean; port?: string; 
   return config;
 }
 
-async function writeReport(file: string, runs: RunResult[], config: Config): Promise<boolean> {
+async function writeReport(file: string, runs: RunResult[], config: Config, json = false): Promise<boolean> {
   const store = new Store(config.settings.dataDir);
   const html = await renderReport(viewsFromRuns(runs), config.settings, (run, f) => store.artifactPath(run.siteId, run.journeyId, run.id, f) ?? '');
   try {
@@ -219,7 +219,8 @@ async function writeReport(file: string, runs: RunResult[], config: Config): Pro
     console.error(dim('With Docker, write into a mounted folder, e.g. -v "$PWD:/out" --user "$(id -u):$(id -g)" ... --report /out/report.html'));
     return false;
   }
-  console.log(`\n${dim(SAY[config.settings.language].reportWritten)} ${file}`);
+  // With --json, stdout is one JSON document and nothing else: a program reads it. Notes for people go to stderr.
+  (json ? console.error : console.log)(`\n${dim(SAY[config.settings.language].reportWritten)} ${file}`);
   return true;
 }
 
@@ -253,7 +254,7 @@ async function cmdRun(values: Record<string, string | boolean | undefined>): Pro
   }
   if (!json) console.log(dim(`JourneyGuard v${VERSION} · ${say.journeys(targets.length)}`));
   const runs = await engine.run(targets);
-  const reportOk = values.report ? await writeReport(values.report as string, runs, config) : true;
+  const reportOk = values.report ? await writeReport(values.report as string, runs, config, json) : true;
   if (json) console.log(JSON.stringify(runs, null, 2));
   const code = summarize(runs, json, config.settings.language);
   return code === 0 && !reportOk ? 2 : code;
@@ -336,7 +337,14 @@ async function cmdCheck(url: string | undefined, values: Record<string, string |
   try {
     d = await detect(target);
   } catch (e) {
-    console.error(red(SAY[guess].unreachable(target, localizeReason((e as Error).message || 'no answer', guess))));
+    const raw = (e as Error).message || 'no answer';
+    const why = localizeReason(raw, guess);
+    // A program that reads the JSON (the GitHub Action) must be able to tell "the site did not answer"
+    // from "JourneyGuard could not run": for a monitor the first is an outage, the second is not.
+    // An address that is not an address is neither: it is a mistake to correct, so it gets its own key.
+    const key = raw === 'this is not a valid web address' ? 'invalid' : 'unreachable';
+    if (json) console.log(JSON.stringify({ detection: null, runs: [], [key]: { url: target, reason: why } }, null, 2));
+    console.error(red(SAY[guess].unreachable(target, why)));
     return 2;
   }
   const home = new URL(d.url);
@@ -361,7 +369,7 @@ async function cmdCheck(url: string | undefined, values: Record<string, string |
     }
     const engine = new Engine(config, sites, { onResult: (run) => (json ? undefined : printRun(run, undefined, lang)), onError: (m) => console.error(red(m)) }, { save: true, alert: false });
     const runs = await engine.runAll();
-    const reportOk = values.report ? await writeReport(values.report as string, runs, config) : true;
+    const reportOk = values.report ? await writeReport(values.report as string, runs, config, json) : true;
     if (json) console.log(JSON.stringify({ detection: d, runs }, null, 2));
     const code = summarize(runs, json, lang);
     if (!json && !values.report && runs.some((r) => r.status !== 'passed')) console.log(dim(say.reportHint));

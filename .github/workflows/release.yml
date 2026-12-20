@@ -96,7 +96,7 @@ jobs:
         run: |
           docker run --rm journeyguard:release-test --version
           docker run -d --name demo -p 8080:8080 --shm-size=1g journeyguard:release-test demo --host 0.0.0.0
-          for i in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null 2>&1 && break; sleep 2; done
+          for _ in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null 2>&1 && break; sleep 2; done
           docker logs demo > demo.log 2>&1; cat demo.log
           curl -fsS localhost:8080/healthz
           sed -n '/^1) The shop is healthy/,/^2) Now we break it/p' demo.log > healthy.log
@@ -175,6 +175,7 @@ jobs:
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { found = 1; next } found && /^## \[/ { exit } found' CHANGELOG.md > notes.md
           # Links relative to the repository (docs/x.md) would point into the release page: make them absolute.
           perl -pi -e 's{\]\((?!https?://|#|mailto:)([^)\s]+)\)}{](https://github.com/$ENV{GITHUB_REPOSITORY}/blob/$ENV{TAG}/$1)}g' notes.md
+          # shellcheck disable=SC2016  # the backticks below are Markdown, not a command
           printf '\n### Install\n\n```bash\ndocker pull ghcr.io/%s:%s\ndocker run --rm ghcr.io/%s:%s check https://your-shop.com\n```\n\nFull setup: [Quick start](https://github.com/%s#quick-start)\n' \
             "$GITHUB_REPOSITORY" "$VERSION" "$GITHUB_REPOSITORY" "$VERSION" "$GITHUB_REPOSITORY" >> notes.md
           cat notes.md

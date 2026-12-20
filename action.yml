@@ -1,0 +1,83 @@
+name: JourneyGuard
+description: Checks that customers can still buy from you and contact you on your site (cart, checkout, contact form). No server needed.
+author: NXDPRO Solutions
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  url:
+    description: 'Address of one website to check with no config file, e.g. https://myshop.gr. Set this or "config", not both.'
+    required: false
+    default: ''
+  config:
+    description: 'Path to a journeyguard.yml in your repository (add an actions/checkout step first). Set this or "url", not both.'
+    required: false
+    default: ''
+  lang:
+    description: 'Language: en, el or es. With "url" it sets everything (empty: English, or Greek for .gr and .cy addresses). With "config" it sets only the result on the run page; journey names, details, the report and alerts follow "language" in the file.'
+    required: false
+    default: ''
+  report:
+    description: 'Where to write the HTML report, as a path inside your repository folder. It is uploaded as an artifact of the run. Letters, digits, ".", "-" and "_" only, ending in .html. Empty: no report.'
+    required: false
+    default: journeyguard-report.html
+  fail-on-untested:
+    description: 'Also fail the step when nothing is broken but a journey could not be fully checked (JourneyGuard could not start, or a firewall or a CAPTCHA kept it out). By default only a broken journey, or a site that does not answer at all, fails it.'
+    required: false
+    default: 'false'
+  image:
+    description: 'Advanced: the full Docker image to run instead of the published one, e.g. ghcr.io/nxdpro/journeyguard:0.2.0 or an image built earlier in the same job.'
+    required: false
+    default: ''
+
+outputs:
+  status:
+    description: 'failed (a journey is broken, or the site does not answer at all), otherwise not-tested (a journey could not be fully checked), otherwise passed (every journey was checked and works). Also not-tested when the step refuses a mistake in the inputs.'
+    value: ${{ steps.check.outputs.status }}
+  report:
+    description: 'Full path of the HTML report on the runner. Empty when no report was written.'
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the journeys
+      id: check
+      shell: bash
+      env:
+        JG_URL: ${{ inputs.url }}
+        JG_CONFIG: ${{ inputs.config }}
+        JG_LANG: ${{ inputs.lang }}
+        JG_REPORT: ${{ inputs.report }}
+        JG_FAIL_ON_UNTESTED: ${{ inputs.fail-on-untested }}
+        JG_IMAGE: ${{ inputs.image }}
+        # The ref this action is used at decides the default image tag: v0.2.0 runs image 0.2.0, v0.2 runs 0.2,
+        # a commit runs the image of the version in its package.json, a branch or a major tag runs "latest".
+        JG_ACTION_REF: ${{ github.action_ref }}
+        JG_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$JG_ACTION_PATH/scripts/action.sh" check
+
+    # Runs before the verdict, so the report is there to read when the check fails.
+    # A failed upload (an incident at GitHub, a full storage quota) must not hide the result of the check.
+    - name: Upload the report
+      id: upload
+      if: steps.check.outputs.report != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.check.outputs.report }}
+        # One HTML file that opens in the browser, not a zip. Its file name is the name of the artifact.
+        archive: false
+        overwrite: true
+        if-no-files-found: warn
+
+    - name: Result
+      shell: bash
+      env:
+        JG_STATUS: ${{ steps.check.outputs.status }}
+        JG_HEADLINE: ${{ steps.check.outputs.headline }}
+        JG_FAIL_ON_UNTESTED: ${{ inputs.fail-on-untested }}
+        JG_UPLOAD: ${{ steps.upload.outcome }}
+        JG_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$JG_ACTION_PATH/scripts/action.sh" verdict

@@ -460,6 +460,76 @@ describe('dashboard server, report and webhook alerts', () => {
     }
   });
 
+  test('`journeyguard check --json` says that the site did not answer, apart from "could not check"', async () => {
+    const log = console.log;
+    const err = console.error;
+    const printed: string[] = [];
+    console.log = (line?: unknown) => void printed.push(String(line));
+    console.error = () => undefined;
+    try {
+      // Port 9 on this machine: nothing listens there.
+      assert.equal(await main(['check', 'http://127.0.0.1:9', '--json', '--lang', 'en']), 2);
+    } finally {
+      console.log = log;
+      console.error = err;
+    }
+    const out = JSON.parse(printed.join('\n')) as { runs: unknown[]; unreachable?: { url: string; reason: string } };
+    assert.deepEqual(out.runs, []);
+    assert.equal(out.unreachable?.url, 'http://127.0.0.1:9');
+    assert.ok(out.unreachable?.reason);
+  });
+
+  test('`journeyguard check --json` calls an address that is not one "invalid", not an outage', async () => {
+    const log = console.log;
+    const err = console.error;
+    const printed: string[] = [];
+    console.log = (line?: unknown) => void printed.push(String(line));
+    console.error = () => undefined;
+    try {
+      assert.equal(await main(['check', 'https://:80', '--json', '--lang', 'en']), 2);
+    } finally {
+      console.log = log;
+      console.error = err;
+    }
+    const out = JSON.parse(printed.join('\n')) as { runs: unknown[]; unreachable?: unknown; invalid?: { url: string; reason: string } };
+    assert.deepEqual(out.runs, []);
+    assert.equal(out.unreachable, undefined);
+    assert.equal(out.invalid?.url, 'https://:80');
+    assert.equal(out.invalid?.reason, 'this is not a valid web address');
+  });
+
+  test('with --json, stdout is one JSON document: the "report written" line goes to stderr', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'jg-cli-'));
+    const log = console.log;
+    const err = console.error;
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    console.log = (line?: unknown) => void stdout.push(String(line));
+    console.error = (line?: unknown) => void stderr.push(String(line));
+    try {
+      const report = path.join(dir, 'report.html');
+      const file = path.join(dir, 'journeyguard.yml');
+      await writeFile(file, `settings:\n  dataDir: ${path.join(dir, 'data')}\nsites:\n  - name: Demo\n    url: ${shop.url}\n    journeys:\n      - name: Home\n        steps:\n          - goto: /\n`);
+      assert.equal(await main(['run', '--config', file, '--no-alerts', '--json', '--report', report]), 0);
+      const runs = JSON.parse(stdout.join('\n')) as { status: string }[];
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0]!.status, 'passed');
+      assert.ok(stderr.some((line) => line.includes('Report written to') && line.includes(report)), 'the note is on stderr');
+      assert.match(await readFile(report, 'utf8'), /<html/i);
+
+      // Without --json the note stays where a person reads it.
+      stdout.length = 0;
+      stderr.length = 0;
+      assert.equal(await main(['run', '--config', file, '--no-alerts', '--report', report]), 0);
+      assert.ok(stdout.some((line) => line.includes('Report written to')));
+      assert.ok(!stderr.some((line) => line.includes('Report written to')));
+    } finally {
+      console.log = log;
+      console.error = err;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('webhook alert is sent on failure and on recovery', async () => {
     const received: { event: string; failedStage?: string }[] = [];
     const hook = http.createServer((req, res) => {
