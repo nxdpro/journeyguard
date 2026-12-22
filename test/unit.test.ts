@@ -471,7 +471,7 @@ test('a login-required checkout is explained in every language, and its reminder
   assert.match(buildMessage(other, 'untested', 'en').title, /could not be tested for a while/);
 });
 
-// The rule table of src/alerts/index.ts, one decision at a time. The sequences are in test/e2e.test.ts.
+// The rule table of src/alerts/index.ts, one decision at a time. The sequences are in test/e2e-alert-rules.test.ts.
 const TABLE_STAGES = ['Website', 'Cart', 'Checkout', 'Payment'];
 type Shape = 'pass' | 'login' | `fail:${string}` | `blocked:${string}`;
 function shaped(shape: Shape): RunResult {

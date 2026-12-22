@@ -38,7 +38,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "clean": "rm -rf dist",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test --test-concurrency=1 dist/test/*.test.js",
+    "test": "npm run build && node --test --test-concurrency=4 dist/test/*.test.js",
     "demo": "npm run build && node dist/src/bin.js demo",
     "prepublishOnly": "npm run clean && npm run build"
   },
