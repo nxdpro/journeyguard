@@ -76,6 +76,24 @@ export interface Stage {
   notTestedReason?: string;
 }
 
+/** Where a contact form's messages arrive, so the test message can be looked for after sending (IMAP). */
+export interface InboxConfig {
+  host: string;
+  port: number;
+  user: string;
+  /** Always comes from an environment variable; validation refuses a password written into the file. */
+  password: string;
+  folder: string;
+  /** false (plain IMAP) is accepted only for localhost and private test servers. */
+  tls: boolean;
+  /** How long to wait for the test message, e.g. "3m". */
+  wait: string;
+  /** Delete the test message once it has been found. */
+  delete: boolean;
+  /** Not a setting of the file (validation refuses it): the tests shorten the time spent looking for a delivery failure notice. */
+  noticeWaitMs?: number;
+}
+
 export interface JourneyConfig {
   name?: string;
   preset?: string;
@@ -89,6 +107,8 @@ export interface JourneyConfig {
   /** Override settings.retries for this journey. */
   retries?: number;
   enabled?: boolean;
+  /** contact-form only: the mailbox to look in for the test message. */
+  inbox?: InboxConfig;
 }
 
 export interface SiteConfig {
@@ -138,6 +158,8 @@ export interface Config {
   sites: SiteConfig[];
   /** Absolute path of the config file, if loaded from disk. */
   path?: string;
+  /** Things the owner should know about this configuration that do not stop it from working. */
+  warnings?: string[];
 }
 
 /** A journey after presets have been expanded into concrete stages. */

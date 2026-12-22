@@ -1,4 +1,4 @@
-import type { Language, Stage } from '../types.js';
+import type { InboxConfig, Language, Stage } from '../types.js';
 
 export interface PresetJourney {
   name: string;
@@ -9,7 +9,7 @@ export interface PresetJourney {
   defaultRetries?: number;
 }
 
-export type PresetBuilder = (options: Record<string, unknown>, site: { name: string; url: string; lang: Language }) => PresetJourney;
+export type PresetBuilder = (options: Record<string, unknown>, site: { name: string; url: string; lang: Language; inbox?: InboxConfig }) => PresetJourney;
 
 export function optStr(o: Record<string, unknown>, key: string): string | undefined {
   const v = o[key];
@@ -66,7 +66,11 @@ const LABELS = {
     'Modo seguro: JourneyGuard nunca envía pedidos ni pagos reales',
   ],
   paymentDisabled: ['Disabled in options (payment: false)', 'Ο έλεγχος είναι απενεργοποιημένος στις ρυθμίσεις (payment: false)', 'Desactivado en las opciones (payment: false)'],
-  imapLater: ['Inbox verification (IMAP) is planned for v0.2', 'Ο έλεγχος παράδοσης στα εισερχόμενα (IMAP) έρχεται στην έκδοση 0.2', 'La verificación de la bandeja de entrada (IMAP) está prevista para la v0.2'],
+  inboxOff: [
+    'No mailbox is configured, so delivery is not checked (add an "inbox" block to this journey)',
+    'Δεν έχει οριστεί γραμματοκιβώτιο, οπότε η παράδοση δεν ελέγχεται (προσθέστε ενότητα "inbox" σε αυτή τη διαδρομή)',
+    'No hay ningún buzón configurado, así que la entrega no se comprueba (añade un bloque "inbox" a este recorrido)',
+  ],
   submitDisabled: ['The form is filled in but not sent (submit: false)', 'Η φόρμα συμπληρώνεται αλλά δεν στέλνεται (submit: false)', 'El formulario se rellena pero no se envía (submit: false)'],
 } as const;
 

@@ -246,6 +246,7 @@ async function cmdRun(values: Record<string, string | boolean | undefined>): Pro
 
   const say = SAY[config.settings.language];
   if (!config.settings.safeMode) console.warn(yellow(bold(say.safeModeOff)));
+  for (const w of config.warnings ?? []) console.warn(yellow(`! ${w}`));
   const targets = values.due ? await engine.dueTargets() : sites.flatMap((site) => site.journeys.map((journey) => ({ site, journey })));
   if (!targets.length) {
     if (!json) console.log(dim(say.nothingDue));
@@ -297,6 +298,7 @@ async function cmdStart(values: Record<string, string | boolean | undefined>, wi
     }
   }
   if (!config.settings.safeMode) console.warn(yellow(bold('Safe mode is OFF: journeys may place real orders and payments.')));
+  for (const w of config.warnings ?? []) console.warn(yellow(`! ${w}`));
   let engine: Engine | undefined;
   let scheduler: Scheduler | undefined;
   if (withScheduler) {
@@ -430,6 +432,7 @@ async function cmdValidate(values: Record<string, string | boolean | undefined>)
   const config = await loadConfig(configPath(values.config as string));
   const sites = resolveSites(config);
   console.log(`${green('✔')} ${config.path} is valid`);
+  for (const w of config.warnings ?? []) console.warn(yellow(`! ${w}`));
   for (const s of sites) {
     console.log(`  ${bold(s.name)} ${dim(s.url)}`);
     for (const j of s.journeys) console.log(`    • ${j.name} ${dim(`every ${formatDuration(j.intervalMs)} · ${j.stages.length} stages`)}`);

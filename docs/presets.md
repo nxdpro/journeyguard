@@ -75,7 +75,7 @@ Options: `productHandle`, `payment`.
 |---|---|
 | Contact page | The page opens and contains a form with an email field or a message box (or the `form` selector you give). Comment, review, search, log-in, cart and newsletter forms are skipped; forms from known plugins are preferred |
 | Submit form | No interactive CAPTCHA (reCAPTCHA checkbox, hCaptcha, Turnstile, Divi's maths question); fills every visible field like a visitor (name, email, phone, subject, message, consent box, selects); submits; waits for a success message and fails on error messages |
-| Email delivered | *Not tested yet* (IMAP inbox verification is planned for v0.2) |
+| Email delivered | *Not tested* unless you add an `inbox` block. With one, JourneyGuard looks in that mailbox for its own test message after sending the form: see [Checking that the message really arrives](#checking-that-the-message-really-arrives-inbox) |
 
 Recognised plugins: Contact Form 7, WPForms, Gravity Forms, Elementor Forms, Fluent Forms, Ninja Forms, Divi, plus generic "thank you / ευχαριστούμε" messages and thank-you page redirects. The Contact Form 7 *"There was an error trying to send your message"* failure, a very common silent problem, is reported as **Messages from customers are being lost**.
 
@@ -90,13 +90,90 @@ Options:
 |---|---|---|
 | `path` | `/contact` | Page that holds the form |
 | `form` | auto | CSS selector of the form |
-| `email` | `journeyguard-test@example.com` | Use an address you can filter in your inbox |
+| `email` | `journeyguard-test@example.com` | The visitor address the test types into the form. With an `inbox` block it must not be an address whose mail is delivered to the checked mailbox |
 | `phone` | `2100000000` | |
 | `message` | short test text | |
-| `fields` | – | Map of `selector: value` to override auto-fill |
+| `fields` | – | Map of `selector: value` to override auto-fill. With an `inbox` block, `{token}` in a value is replaced by the run's code |
 | `successText` | auto | Exact confirmation text to wait for |
 | `captcha` | `skip` | `ignore` to try submitting anyway (only with a test key) |
 | `submit` | `true` | `false` checks that the form is there and can be filled in, without sending a message; the journey then follows the site's normal `interval` and `retries` |
+
+### Checking that the message really arrives (`inbox`)
+
+A form can say *"Thank you, your message has been sent"* while the email never reaches anyone: the site's mail settings broke, the hosting company blocked outgoing mail, or a spam filter swallows everything. With an `inbox` block JourneyGuard signs in to a mailbox (IMAP) after it has sent the form and looks for its own test message.
+
+> **Beta.** Inbox verification is new. It was tested against Dovecot and GreenMail mail servers, and not yet against Gmail or other mail providers (see *Sign-in and providers* below). Tell us how it goes with yours.
+
+Set it up in three steps:
+
+1. **Choose the mailbox to check.** A pass proves that the message reached *the mailbox that is checked*, and nothing beyond it. So check the mailbox where your enquiries arrive (with the safety rules below), or a dedicated mailbox **at the same mail provider**: for example `forms-test@yourdomain.gr` next to `info@yourdomain.gr`, both hosted in the same place. Add the dedicated mailbox as an extra recipient of the form (in Contact Form 7: the *To* field of the *Mail* tab); JourneyGuard then never holds the password of a mailbox that has customers' mail in it. Either way the mailbox must receive **the notification the form sends to you**: the copy or automatic reply that some forms send to the visitor does not count.
+
+   Mind where the mailbox lives. If your enquiries go to Gmail, Microsoft 365 or another outside provider and the checked mailbox sits on the web server itself (the mailbox that comes with the hosting package), the test message never leaves the server: *Email delivered: Passed* then shows that the form hands over its mail, but not that mail reaches your real mailbox. Blocked outgoing mail and the spam filter of your provider, two of the three causes above, stay unseen.
+2. **Put the mailbox password in a variable**, never in the file. Add a line such as `JG_INBOX_PASSWORD=...` to the `.env` file next to `journeyguard.yml` (with Docker: an environment variable; with the GitHub Action: a repository secret handed to the step in its `env:` block). If the mail provider asks for two-step sign-in, create an *app password* for JourneyGuard in the provider's security settings and use that.
+3. **Add the block to the journey** and run `journeyguard validate`:
+
+```yaml
+journeys:
+  - preset: contact-form
+    options: { path: /contact/ }
+    inbox:
+      host: imap.yourdomain.gr          # the provider's IMAP server
+      user: forms-test@yourdomain.gr
+      password: ${JG_INBOX_PASSWORD}    # must be a variable; a password written here is refused
+```
+
+| Setting | Default | |
+|---|---|---|
+| `host` | – | Name of the IMAP server |
+| `port` | `993` | `143` when `tls: false`. With `tls: true` on port 143 the connection is encrypted with STARTTLS |
+| `user` | – | Usually the full email address |
+| `password` | – | Only as a variable, e.g. `${JG_INBOX_PASSWORD}` |
+| `folder` | `INBOX` | Folder the form's messages arrive in (a folder a mail rule moves them to works too) |
+| `tls` | `true` | `false` is accepted only for `localhost` and private test servers, and `validate`, `run` and `start` print a warning |
+| `wait` | `3m` | How long to wait for the message (1s to 15m) |
+| `delete` | `true` | Delete the test message once it is found. `false` leaves it in the mailbox |
+
+How it works: every run puts a fresh code such as `Reference: JG7K3QX9M2PD` into the message (and into the subject field when the form has one). Only a message with that code counts, so an old test message or somebody else's mail is never mistaken for it. The code is found whatever the mail system did to the message on the way: quoted-printable or base64 encoding, HTML mail, folded lines, a rewritten subject. A form without a message or subject field can carry the code in a field you choose: put `{token}` in a value of `fields`.
+
+Two things have to be true for the test to be recognised:
+
+- **The email the form sends you contains the message or the subject text**, because that is where the code travels. A notification that only says "somebody wrote, log in to read it" cannot be recognised. When such a message arrives, the stage says *not tested* and tells you so; it does not report lost enquiries.
+- **The `email` the test types into the form is not delivered to the checked mailbox.** Many forms send the visitor a copy or an automatic reply that quotes the message, code included. A message addressed only to that visitor address, or one marked as an automatic reply, is never counted as delivery, and `journeyguard validate` refuses an `email` that is the checked mailbox itself. Leave `email` at its default unless the form rejects it.
+
+Your own text in `fields` is kept: when a `fields` value replaces the message, the line with the code is added under it, and a replaced subject is sent exactly as you wrote it. A message box with a length limit gets a shortened text, so that the code is not cut off at the end. If no field is left that can carry the code, the stage says *not tested* and asks for `{token}`.
+
+What the *Email delivered* stage reports:
+
+| What happened | Result |
+|---|---|
+| The message is in the folder within `wait` | **Passed**: the message reached the checked mailbox (what that says about your own mailbox depends on where the two are hosted, see step 1). *Test email found after* shows when JourneyGuard saw it; the mailbox is looked at every few seconds, so the message may have arrived up to 10 seconds earlier. The check then goes on for about 20 seconds more, to see whether a delivery failure notice follows |
+| The message is only in the spam or junk folder (looked at when the server has one) | **Warning**, with the hint *Messages from the form land in spam*. A warning does not send an alert by itself; the dashboard and reports show it. If the journey was failing before, the "working again" message says that the test message arrived in the spam folder |
+| The message arrived, and a delivery failure notice that quotes it arrived in the same mailbox too | **Warning**, with the hint *One recipient of the form's mail is probably not receiving it*: the checked mailbox got the message, but a mail server sent it back for another address, usually a second recipient of the form or an address the mailbox forwards to. The notice names that address and the reason; it stays in the mailbox for you to read. JourneyGuard keeps looking for such a notice for 20 seconds after it found the test message; a notice that arrives later than that is not seen by this check. No alert is sent by the warning itself. A notice that names only the test's own visitor address (the form's automatic reply could not be delivered) is expected and gives no warning |
+| The form said "sent", but the message did not arrive within `wait` | **Failed**, and the journey fails: *The form says "sent", but the message never arrives*. Look at the mail settings of the site first, then at spam filtering |
+| A message arrived that may be the test but cannot be counted: a notification without the code, or a message with the code that is addressed to the visitor address | **Not tested**, with the hint *A message arrived, but it may not be the notification* and what to change |
+| The mailbox could not be reached, the password was refused, the folder does not exist, another program emptied the mailbox before JourneyGuard could read it, or no field of the form can carry the code | **Not tested**, with the reason. This is a problem of the monitor's setup, never a failure of your site, and it does not raise a failure alert. It stays silent until it has lasted three check intervals: with the daily default, the check three days after the first *not tested* result sends your alert channels one message saying that the journey has not been fully checked for a while |
+
+Safety rules for the mailbox:
+
+- Folders are opened read-only and messages are read without marking them as read.
+- Only messages that arrived after JourneyGuard looked at the mailbox, just before sending the form, are read. Older mail is never opened.
+- Only the test message itself is deleted (the form's notification that carries this run's code), and only with `delete: true`. Nothing else is deleted, moved or flagged: a delivery failure notice or an automatic reply that quotes the test stays where it is. On a server that cannot remove a single message without also removing messages somebody else marked for deletion, the test message is only marked as deleted, and the run shows the line *Test email marked as deleted*.
+- A test message that arrives after `wait` is over is not looked for again: that run fails, and the late message stays in the mailbox until you delete it. If this happens, raise `wait`.
+- The password is never written to reports, logs or alerts.
+- Inbox verification never sends anything itself. It follows the one real submission the journey makes (once a day by default) and never causes another: `retries` must stay `0` for a journey with an `inbox`. `submit: false` and `journeyguard check` never touch the mailbox.
+
+Sign-in and providers:
+
+- JourneyGuard signs in with a user name and a password (or an app password). **OAuth sign-in is not supported.**
+- **Microsoft 365 and Outlook.com mailboxes cannot be used.** Microsoft 365 (Exchange Online) has not accepted password sign-in for IMAP since 2022, and Outlook.com requires OAuth as well. Delivery into such a mailbox cannot be checked. You can add a mailbox at another provider as an extra recipient of the form and point `inbox` at that one: a mailbox outside your web server shows that the site can send mail out, a mailbox on the web server itself shows only that the form hands its mail over. Neither proves that the message reaches the Microsoft mailbox. When `outlook.office365.com` refuses the password, JourneyGuard reports a refused user name or password and adds a note about OAuth; for any other server, including an Exchange server of your own, it reports only the refusal.
+- **A mailbox at your site's hosting provider is the simplest choice**: the mailboxes that come with a hosting package offer IMAP with a user name and a password. Step 1 says what a pass proves there.
+- **Gmail needs an app password**, and Google offers app passwords only with 2-Step Verification switched on. Create one for JourneyGuard in the security settings of the Google account and use it as the password, with `host: imap.gmail.com`.
+- **What was tested:** Dovecot (a mail server widely used by hosting companies) and GreenMail servers, over encrypted and plain connections. Gmail and other providers have not been tested yet. A provider that offers IMAP with a password or an app password is expected to work, and a report of how it went is welcome.
+- The mail server's certificate is always checked. A certificate that has expired or was issued for another name gives *not tested* with the reason; use the server name the certificate was issued for.
+- If the mailbox is also emptied by another program (a POP3 download, a rule that deletes or forwards without keeping a copy), JourneyGuard cannot see the message. When it can tell that new mail was taken away before it could read it, it says *not tested*. It cannot always tell: mail servers number their messages in their own way, so a message that was taken away just before another one arrived looks the same as a message that never came, and the run fails. A dedicated mailbox avoids both.
+- Use one mailbox per monitor. Two JourneyGuard installations, or two forms of one site checked at the same minute, that share a mailbox never mistake each other's test message for their own (each carries its own code) and each delete only their own. But one deleting its message can make the other say *not tested* at the moment its own message is lost.
+
+A complete file is in [`examples/contact-form-inbox.yml`](../examples/contact-form-inbox.yml).
 
 The preset runs every **24 hours** by default because each run sends a real message, and it is never retried within a run, so a slow confirmation cannot produce two messages. Override with `interval` and `retries`.
 

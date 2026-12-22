@@ -1,5 +1,5 @@
 import type { Language, RunResult } from '../types.js';
-import { localizeError, STATUS_ICON, statusLabel, t } from '../i18n.js';
+import { localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
 import { escapeHtml, formatDuration } from '../util.js';
 
 export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started';
@@ -90,6 +90,15 @@ export function buildMessage(
 
   const stageLines = run.stages.map((s) => `${STATUS_ICON[s.status]} ${s.name}: ${statusLabel(lang, s.status)}`);
   const failed = run.stages.find((s) => s.status === 'failed');
+  // "Working again" with a warning left (the test message landed in spam) must say what the warning is.
+  // A warning that has no text in the reader's language is left out: the stage list still shows it.
+  const notes: string[] = [];
+  if (kind === 'recovery') {
+    for (const s of run.stages) {
+      const warning = s.status === 'warning' ? localizeWarnings(s.reason ?? '', lang) : undefined;
+      if (warning) notes.push(`${STATUS_ICON.warning} ${s.name}: ${warning}`);
+    }
+  }
   const hint = run.hints[0];
   const link = opts.publicUrl
     ? `${opts.publicUrl.replace(/\/$/, '')}/#${encodeURIComponent(`${run.siteId}/${run.journeyId}`)}`
@@ -97,6 +106,7 @@ export function buildMessage(
 
   const lines = [title, run.siteUrl, '', ...stageLines];
   if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${localizeError(failed.error ?? '', lang)}`);
+  if (notes.length) lines.push('', ...notes);
   if (hint && kind !== 'recovery') lines.push('', `${t(lang, 'likelyCause')}: ${hint.title}`, hint.detail);
   if (loginBack) lines.push('', t(lang, 'loginBackDetail'));
   if (kind === 'recovery' && opts.downForMs) lines.push('', `${t(lang, 'downtime')}: ${formatDuration(opts.downForMs)}`);
@@ -109,6 +119,7 @@ export function buildMessage(
     ...stageLines.map(escapeHtml),
   ];
   if (failed) tg.push('', `<b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}`, `<code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code>`);
+  if (notes.length) tg.push('', ...notes.map(escapeHtml));
   if (hint && kind !== 'recovery') tg.push('', `<b>${escapeHtml(t(lang, 'likelyCause'))}:</b> ${escapeHtml(hint.title)}`, `<i>${escapeHtml(hint.detail)}</i>`);
   if (loginBack) tg.push('', escapeHtml(t(lang, 'loginBackDetail')));
   if (kind === 'recovery' && opts.downForMs) tg.push('', `${escapeHtml(t(lang, 'downtime'))}: ${formatDuration(opts.downForMs)}`);
@@ -126,6 +137,7 @@ export function buildMessage(
     .join('')}</table>
 ${failed ? `<p><b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}<br><code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code></p>` : ''}
 ${loginBack ? `<p>${escapeHtml(t(lang, 'loginBackDetail'))}</p>` : ''}
+${notes.map((n) => `<p>${escapeHtml(n)}</p>`).join('')}
 ${hint && kind !== 'recovery' ? `<p style="background:#fff7ed;border-left:4px solid #f59e0b;padding:10px 12px"><b>${escapeHtml(hint.title)}</b><br>${escapeHtml(hint.detail)}</p>` : ''}
 ${opts.screenshotPath && kind === 'failure' ? '<p><img src="cid:failure-screenshot" alt="Screenshot" style="max-width:100%;border:1px solid #ddd"></p>' : ''}
 ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'openDashboard'))}</a></p>` : ''}

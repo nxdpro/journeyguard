@@ -56,6 +56,12 @@ journeys:
     interval: 10m                    # optional per-journey interval
   - preset: contact-form
     enabled: false                   # temporarily switch a journey off
+  - preset: contact-form
+    options: { path: /contact-us/ }
+    inbox:                           # optional, contact-form only: look for the test message in a mailbox
+      host: imap.example.com
+      user: forms-test@example.com
+      password: ${JG_INBOX_PASSWORD} # must be a variable
   - name: Newsletter sign-up         # custom journeys need a name
     steps:                           # each step becomes its own stage on the dashboard
       - goto: /
@@ -75,6 +81,25 @@ journeys:
           - click: { text: Orders }
           - expectVisible: .woocommerce-orders-table, .woocommerce-info
 ```
+
+### Inbox verification (`inbox`)
+
+Beta: tested against Dovecot and GreenMail mail servers, not yet against Gmail or other providers.
+
+Only on a `contact-form` journey. After the form was sent, JourneyGuard signs in to this mailbox over IMAP and looks for its own test message, so the *Email delivered* stage becomes a real result. Without the block nothing changes. A pass proves delivery to this mailbox only, so it should be the mailbox where enquiries arrive or one at the same mail provider. Setup, outcomes and safety rules are in [presets.md](presets.md#checking-that-the-message-really-arrives-inbox).
+
+| Key | Default | |
+|---|---|---|
+| `host` | – | IMAP server name |
+| `port` | `993` (`143` with `tls: false`) | |
+| `user` | – | |
+| `password` | – | Must be written as one variable, e.g. `${JG_INBOX_PASSWORD}`. A password written into the file, or a variable with a default (`${VAR:-secret}`), is refused by `journeyguard validate` |
+| `folder` | `INBOX` | |
+| `tls` | `true` | `false` only for `localhost` and private test servers (a warning is printed) |
+| `wait` | `3m` | Between `1s` and `15m` |
+| `delete` | `true` | Delete the test message after it was found |
+
+A journey with an `inbox` must not set `retries` above `0`: a retry would send the form a second time. The `email` option of the preset must not be the checked mailbox itself: the form's automatic reply to the visitor would arrive there. Sign-in is by user name and password (or app password); OAuth is not supported, so a mailbox that only offers OAuth sign-in cannot be used: Microsoft 365 and Outlook.com mailboxes are of that kind (see the provider notes in [presets.md](presets.md#checking-that-the-message-really-arrives-inbox)).
 
 ### Journey identity
 

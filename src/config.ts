@@ -98,7 +98,87 @@ function validateStep(step: unknown, where: string, problems: string[]): void {
   }
 }
 
-function validateJourney(j: unknown, where: string, problems: string[]): void {
+const INBOX_KEYS = ['host', 'port', 'user', 'password', 'folder', 'tls', 'wait', 'delete'];
+/** A whole value that is one variable and nothing else: no default, because a default is a password in the file. */
+const ONLY_A_VARIABLE = /^\$\{([A-Z0-9_]+)\}$/i;
+
+/** localhost, private address ranges and names that never leave a local network (a Docker service, *.test, *.local). */
+export function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || /^(127|10)\.\d+\.\d+\.\d+$/.test(h) || /^192\.168\.\d+\.\d+$/.test(h) || /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(h)) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(h)) return true;
+  return !h.includes(':') && (!h.includes('.') || /\.(localhost|local|test|internal|lan|home\.arpa)$/.test(h));
+}
+
+/**
+ * Checks the "inbox" block of a contact-form journey and fills in its defaults.
+ * `raw` is the block before variables were replaced: the password must be a variable there.
+ */
+function validateInbox(j: Record<string, unknown>, where: string, problems: string[], warnings: string[], raw: unknown): void {
+  const inbox = j.inbox;
+  const at = `${where}.inbox`;
+  if (j.preset !== 'contact-form') {
+    problems.push(`${at}: an inbox can only be set on a contact-form journey`);
+    return;
+  }
+  if (!isObject(inbox)) {
+    // No one-line { ... } example here: YAML refuses ${...} inside braces unless it is quoted.
+    problems.push(`${at}: expected a block with one setting per line: host, user and password (the password as a variable such as \${JG_INBOX_PASSWORD}); see examples/contact-form-inbox.yml`);
+    return;
+  }
+  const rawInbox = isObject(raw) ? raw : {};
+  const before = problems.length;
+  for (const k of Object.keys(inbox)) if (!INBOX_KEYS.includes(k)) problems.push(`${at}: unknown setting "${k}" (known: ${INBOX_KEYS.join(', ')})`);
+  const unset = (k: string) => (typeof rawInbox[k] === 'string' ? /\$\{([A-Z0-9_]+)/i.exec(rawInbox[k])?.[1] : undefined);
+
+  for (const k of ['host', 'user'] as const) {
+    const v = inbox[k];
+    if (typeof v === 'string' && v.trim()) inbox[k] = v.trim();
+    else problems.push(unset(k) ? `${at}.${k}: the environment variable ${unset(k)} is not set` : `${at}.${k}: required`);
+  }
+  if (typeof inbox.host === 'string' && /[\s/]|^[a-z]+:/i.test(inbox.host)) problems.push(`${at}.host: write only the name of the mail server, e.g. imap.example.com`);
+
+  // The password is never repeated in a message, whatever was written.
+  const rawPassword = rawInbox.password;
+  const variable = typeof rawPassword === 'string' ? ONLY_A_VARIABLE.exec(rawPassword.trim())?.[1] : undefined;
+  if (rawPassword === undefined || rawPassword === null || rawPassword === '') problems.push(`${at}.password: required; write it as a variable, e.g. password: \${JG_INBOX_PASSWORD}`);
+  else if (!variable) {
+    problems.push(`${at}.password: a password written into the file is refused. Write password: \${JG_INBOX_PASSWORD} here and put the real password in that variable (for example in the .env file next to this file)`);
+  } else if (typeof inbox.password === 'boolean') inbox.password = String(inbox.password);
+  else if (typeof inbox.password !== 'string' || !inbox.password) problems.push(`${at}.password: the environment variable ${variable} is not set`);
+
+  if (inbox.tls === undefined || inbox.tls === null) inbox.tls = true;
+  if (typeof inbox.tls !== 'boolean') problems.push(`${at}.tls: use true or false`);
+  if (inbox.port === undefined || inbox.port === null || inbox.port === '') inbox.port = inbox.tls === false ? 143 : 993;
+  inbox.port = Number(inbox.port);
+  if (!Number.isInteger(inbox.port) || (inbox.port as number) < 1 || (inbox.port as number) > 65535) problems.push(`${at}.port: must be a port number (usually 993)`);
+  if (inbox.folder === undefined || inbox.folder === null || inbox.folder === '') inbox.folder = 'INBOX';
+  if (typeof inbox.folder !== 'string') problems.push(`${at}.folder: must be the name of a folder, e.g. INBOX`);
+  if (inbox.delete === undefined || inbox.delete === null) inbox.delete = true;
+  if (typeof inbox.delete !== 'boolean') problems.push(`${at}.delete: use true or false`);
+  if (inbox.wait === undefined || inbox.wait === null || inbox.wait === '') inbox.wait = '3m';
+  try {
+    const ms = parseDuration(inbox.wait as string, 'wait');
+    if (ms < 1_000 || ms > 15 * 60_000) problems.push(`${at}.wait: must be between 1s and 15m (3m suits most sites)`);
+  } catch (e) {
+    problems.push(`${at}.wait: ${(e as Error).message}`);
+  }
+  // The form's copy or automatic reply to the visitor carries the code too; it must not arrive in the checked mailbox.
+  const visitor = isObject(j.options) && typeof j.options.email === 'string' ? j.options.email.trim().toLowerCase() : '';
+  if (visitor && typeof inbox.user === 'string' && visitor === inbox.user.toLowerCase()) {
+    problems.push(`${where}.options.email: must not be the mailbox that "inbox" checks (${inbox.user}), because the form's automatic reply to the visitor would arrive there and could not be told apart from the notification. Leave "email" out, or use an address that is not delivered to that mailbox`);
+  }
+  // With submit: false nothing is sent, the mailbox is never used and a retry is harmless.
+  const sends = !(isObject(j.options) && (j.options.submit === false || j.options.submit === 'false'));
+  if (sends && j.retries !== undefined && j.retries !== 0) problems.push(`${where}.retries: must be 0 (or left out) when "inbox" is set, because a retry would send the form a second time`);
+
+  if (inbox.tls === false && typeof inbox.host === 'string' && problems.length === before) {
+    if (isPrivateHost(inbox.host)) warnings.push(`${at}: tls is off, so the mailbox password travels unencrypted to ${inbox.host}. That is acceptable only for a test server on your own machine or network.`);
+    else problems.push(`${at}.tls: an unencrypted connection is only accepted for localhost and private test servers; ${inbox.host} needs tls: true (port 993)`);
+  }
+}
+
+function validateJourney(j: unknown, where: string, problems: string[], warnings: string[] = [], raw?: unknown): void {
   if (!isObject(j)) {
     problems.push(`${where}: journey must be an object`);
     return;
@@ -133,6 +213,8 @@ function validateJourney(j: unknown, where: string, problems: string[]): void {
       problems.push(`${where}.interval: ${(e as Error).message}`);
     }
   }
+  if (j.inbox !== undefined && j.inbox !== null) validateInbox(j, where, problems, warnings, isObject(raw) ? raw.inbox : undefined);
+  else delete j.inbox;
 }
 
 function validateAlert(a: unknown, where: string, problems: string[], rawAlert?: unknown): void {
@@ -177,6 +259,7 @@ export interface LoadOptions {
 
 export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env, options: LoadOptions = {}): Config {
   const problems: string[] = [];
+  const warnings: string[] = [];
   if (!isObject(raw)) throw new ConfigError(['config file is empty or not a YAML mapping']);
   const data = deepInterpolate(raw, env);
 
@@ -264,7 +347,9 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
       if (!Array.isArray(s.journeys) || s.journeys.length === 0) {
         problems.push(`${where}.journeys: add at least one journey (e.g. - preset: website)`);
       } else {
-        (s.journeys as unknown[]).forEach((j, k) => validateJourney(j, `${where}.journeys[${k}]`, problems));
+        const rawSite = Array.isArray(raw.sites) ? (raw.sites as unknown[])[i] : undefined;
+        const rawJourneys = isObject(rawSite) && Array.isArray(rawSite.journeys) ? (rawSite.journeys as unknown[]) : [];
+        (s.journeys as unknown[]).forEach((j, k) => validateJourney(j, `${where}.journeys[${k}]`, problems, warnings, rawJourneys[k]));
       }
     });
   }
@@ -273,6 +358,7 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
 
   return {
     settings,
+    warnings,
     alerts: alerts as AlertConfig[],
     sites: (data.sites as SiteConfig[]).map((s) => ({
       ...s,

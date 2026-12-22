@@ -1,6 +1,9 @@
-import type { Locator } from 'playwright';
-import type { Step, StepContext } from '../types.js';
+import type { Locator, Page } from 'playwright';
+import type { InboxConfig, Step, StepContext } from '../types.js';
+import { ImapError } from '../imap.js';
+import { BASELINE_BUDGET_MS, NOTICE_WAIT_MS, WAIT_GRACE_MS, inboxBaseline, newToken, waitForMessage, type InboxBaseline, type InboxOutcome, type InboxSettings } from '../inbox.js';
 import { gotoUrl, NotTestedError, safeClick, StepError } from '../steps.js';
+import { formatDuration, parseDuration } from '../util.js';
 import { ANTI_BOT_TEXT, noFatalErrors, pageText, plain } from './common.js';
 import { label, optBool, optRecord, optStr, type PresetBuilder } from './options.js';
 
@@ -133,7 +136,102 @@ async function pickForm(ctx: StepContext): Promise<string | undefined> {
   });
 }
 
-async function autoFill(form: Locator, ctx: StepContext, email: string, message: string, phone: string): Promise<number> {
+/** What one run remembers between filling in the form, sending it and looking in the mailbox. */
+interface InboxRun {
+  /** The code that only this run's test message carries. */
+  token: string;
+  /** True when a field of the form holds the code at the moment the form is sent. */
+  placed: boolean;
+  baseline?: InboxBaseline;
+  /** Why the mailbox could not be looked at before sending. */
+  problem?: string;
+}
+
+function inboxSettings(inbox: InboxConfig): InboxSettings {
+  return {
+    host: inbox.host,
+    port: inbox.port,
+    // Port 143 is the one port where encryption starts after connecting (STARTTLS); everywhere else it starts at once.
+    security: !inbox.tls ? 'none' : inbox.port === 143 ? 'starttls' : 'tls',
+    user: inbox.user,
+    password: inbox.password,
+    checkCertificate: true,
+    timeoutMs: 15_000,
+    folder: inbox.folder,
+    spamFolder: undefined,
+    waitMs: parseDuration(inbox.wait),
+    noticeWaitMs: inbox.noticeWaitMs ?? NOTICE_WAIT_MS,
+    keepMessage: !inbox.delete,
+  };
+}
+
+/** The mailbox is part of the monitor's own setup: when it fails, the site is not to blame. */
+function mailboxProblem(user: string, reason: string): NotTestedError {
+  // Servers end their own words with a full stop; the sentence already has one.
+  return new NotTestedError(`The mailbox ${user} could not be checked: ${reason.replace(/[.\s]+$/, '')}. This is a problem with the monitor's mailbox settings, not with the website.`);
+}
+
+const DEFAULT_EMAIL = 'journeyguard-test@example.com';
+
+/**
+ * The text of a field with the code line under it. A field with a length limit (maxlength) cuts
+ * what is typed past the limit, and the code sits at the end: the text is shortened so the code
+ * still fits. Line breaks are counted twice, as some browsers do. Returns undefined when the field
+ * is too short even for the code alone.
+ */
+export function withCode(text: string, token: string, maxLength = -1, separator = '\n\n', lead = 'Reference: '): string | undefined {
+  const full = `${text}${text ? separator : ''}${lead}${token}`;
+  const cost = (v: string) => v.length + (v.match(/\n/g) ?? []).length;
+  if (maxLength < 0 || cost(full) <= maxLength) return full;
+  const room = maxLength - cost(`${separator}${lead}${token}`);
+  if (room >= 12) return `${text.slice(0, room).trimEnd()}${separator}${lead}${token}`;
+  if (maxLength >= `${lead}${token}`.length) return `${lead}${token}`;
+  return maxLength >= token.length ? token : undefined;
+}
+
+/** Is the code in a field of the page right now? Asked last, because "fields" values may have replaced the text that held it. */
+function codeIsInForm(page: Page, token: string): Promise<boolean> {
+  return page.evaluate((code) => Array.from(document.querySelectorAll('input, textarea')).some((el) => ((el as HTMLInputElement).value ?? '').includes(code)), token);
+}
+
+/** Turns what the mailbox showed into the result of the "Email delivered" stage. */
+export function reportInbox(outcome: InboxOutcome, inbox: InboxConfig, ctx: Pick<StepContext, 'info' | 'warn'>, visitor = DEFAULT_EMAIL): void {
+  if (outcome.kind === 'missing') {
+    // Whenever something that might be the test did arrive, JourneyGuard does not claim that enquiries are lost.
+    if (outcome.vanished > 0) {
+      throw new NotTestedError(
+        `Another program removed new mail from the mailbox ${inbox.user} before JourneyGuard could read it, so it cannot tell whether the test message arrived. Use a mailbox that no other program empties.`,
+      );
+    }
+    if (outcome.toVisitor) {
+      throw new NotTestedError(
+        `A message with the test code arrived in the mailbox ${inbox.user}, but it is addressed to ${visitor}, the visitor address the test typed into the form, so it may be the form's automatic reply and not the notification to the site owner. Set the "email" option to an address that is not delivered to this mailbox.`,
+      );
+    }
+    if (outcome.uncoded) {
+      throw new NotTestedError(
+        `A new message that mentions the test's visitor address ${visitor} arrived in the mailbox ${inbox.user}, but it does not contain the test code, so JourneyGuard cannot tell whether it is the form's notification. Make the email that the form sends include the message or the subject text, or put {token} into a field that it includes.`,
+      );
+    }
+    throw new StepError(
+      `The form said the message was sent, but it did not reach the mailbox ${inbox.user} within ${formatDuration(parseDuration(inbox.wait))}.` +
+        (outcome.seen === 1 ? ' 1 other new message arrived in that time.' : outcome.seen > 1 ? ` ${outcome.seen} other new messages arrived in that time.` : '') +
+        (outcome.bounced ? ' A delivery failure notice that mentions the test did arrive.' : '') +
+        (outcome.autoReplied ? ' An automatic reply that quotes the test did arrive, but not the notification itself.' : ''),
+    );
+  }
+  ctx.info.emailArrivedAfter = `${outcome.seconds}s`;
+  if (outcome.removed === 'no') ctx.info.testMessageNotDeleted = outcome.removeNote ?? 'the mail server refused';
+  if (outcome.removed === 'marked') ctx.info.testMessageMarkedDeleted = true;
+  if (outcome.spam) {
+    ctx.warn(`The test message arrived in the spam folder "${outcome.folder}" of ${inbox.user}, not in "${inbox.folder}". Messages from real customers probably end up there too.`);
+  }
+  if (outcome.notice) {
+    ctx.warn(`The test message arrived, but a delivery failure notice that quotes it arrived in the mailbox ${inbox.user} too. Another recipient of the form's mail is probably not receiving it. The notice was left in the mailbox.`);
+  }
+}
+
+async function autoFill(form: Locator, ctx: StepContext, email: string, message: string, phone: string, token?: string): Promise<void> {
   const fields = form.locator('input, textarea, select');
   const count = await fields.count();
   let filled = 0;
@@ -149,6 +247,8 @@ async function autoFill(form: Locator, ctx: StepContext, email: string, message:
         key: `${e.name} ${e.id} ${e.placeholder} ${e.getAttribute('autocomplete') ?? ''} ${e.getAttribute('aria-label') ?? ''}`.toLowerCase(),
         name: e.name,
         required: e.required || e.getAttribute('aria-required') === 'true',
+        // -1 when the field has no length limit.
+        max: typeof e.maxLength === 'number' ? e.maxLength : -1,
       };
     });
     if (['hidden', 'submit', 'button', 'image', 'file', 'password', 'reset'].includes(a.type)) continue;
@@ -172,7 +272,7 @@ async function autoFill(form: Locator, ctx: StepContext, email: string, message:
     // Sliders and colour pickers already hold a valid value.
     if (['range', 'color'].includes(a.type)) continue;
     let value = 'JourneyGuard Test';
-    if (a.tag === 'textarea') value = message;
+    if (a.tag === 'textarea') value = token ? (withCode(message, token, a.max) ?? message) : message;
     else if (a.type === 'email' || /e-?mail/.test(a.key)) value = email;
     else if (a.type === 'tel' || /phone|tel|mobile|τηλ|κινητ/.test(a.key)) value = phone;
     else if (a.type === 'number') value = '1';
@@ -182,7 +282,7 @@ async function autoFill(form: Locator, ctx: StepContext, email: string, message:
     else if (a.type === 'datetime-local') value = `${new Date().toISOString().slice(0, 10)}T10:00`;
     else if (a.type === 'month') value = new Date().toISOString().slice(0, 7);
     else if (a.type === 'week') value = `${new Date().getFullYear()}-W02`;
-    else if (/subject|θέμα/.test(a.key)) value = 'JourneyGuard automated test';
+    else if (/subject|θέμα/.test(a.key)) value = (token && withCode('JourneyGuard automated test', token, a.max, ' ', '')) || 'JourneyGuard automated test';
     try {
       await field.fill(value);
       filled++;
@@ -192,13 +292,12 @@ async function autoFill(form: Locator, ctx: StepContext, email: string, message:
     }
   }
   ctx.info.fieldsFilled = filled;
-  return filled;
 }
 
-export const contactFormPreset: PresetBuilder = (options, { lang }) => {
+export const contactFormPreset: PresetBuilder = (options, { lang, inbox }) => {
   const path = optStr(options, 'path') ?? '/contact';
   const formSelector = optStr(options, 'form');
-  const email = optStr(options, 'email') ?? 'journeyguard-test@example.com';
+  const email = optStr(options, 'email') ?? DEFAULT_EMAIL;
   const phone = optStr(options, 'phone') ?? '2100000000';
   const message =
     optStr(options, 'message') ?? 'Automated test message from JourneyGuard to confirm this form works. Please ignore.';
@@ -209,6 +308,49 @@ export const contactFormPreset: PresetBuilder = (options, { lang }) => {
   const submit = optBool(options, 'submit', true);
 
   const findForm = (ctx: StepContext) => ctx.page.locator(formSelector ?? PICKED).first();
+
+  // The mailbox is only ever touched after a real submission: never with submit: false.
+  const mailbox = inbox && submit ? { config: inbox, settings: inboxSettings(inbox) } : undefined;
+  /** One entry per run (a run has its own page), so two runs never share a code. */
+  const inboxRuns = new WeakMap<Page, InboxRun>();
+
+  const baselineStep: Step = {
+    name: 'Look at the mailbox before sending',
+    timeout: BASELINE_BUDGET_MS + 5_000,
+    custom: async (ctx) => {
+      const run = inboxRuns.get(ctx.page);
+      if (!mailbox || !run?.placed) return;
+      // A mailbox that cannot be reached must not stop the form test; "Email delivered" reports it.
+      try {
+        run.baseline = await inboxBaseline(mailbox.settings);
+      } catch (e) {
+        run.problem = e instanceof ImapError ? e.message : `unexpected error (${(e as Error).message})`;
+      }
+    },
+  };
+
+  const deliveredStep: Step = {
+    name: 'Test message arrives in the mailbox',
+    timeout: (mailbox?.settings.waitMs ?? 0) + NOTICE_WAIT_MS + WAIT_GRACE_MS + 5_000,
+    custom: async (ctx) => {
+      if (!mailbox) return;
+      const run = inboxRuns.get(ctx.page);
+      if (!run?.placed) {
+        throw new NotTestedError(
+          'No field of the form carries the test code (the form has no message or subject field, the "fields" option replaced their text, or the field is too short for the code), so the mailbox was not checked. Put {token} into a value of the "fields" option.',
+        );
+      }
+      if (!run.baseline) throw mailboxProblem(mailbox.config.user, run.problem ?? 'it was not looked at before sending');
+      let outcome: InboxOutcome;
+      try {
+        outcome = await waitForMessage(mailbox.settings, run.baseline, run.token, { visitor: email });
+      } catch (e) {
+        if (e instanceof ImapError) throw mailboxProblem(mailbox.config.user, e.message);
+        throw e;
+      }
+      reportInbox(outcome, mailbox.config, ctx, email);
+    },
+  };
 
   const sendStep: Step = {
     name: 'Send and see confirmation',
@@ -341,14 +483,37 @@ export const contactFormPreset: PresetBuilder = (options, { lang }) => {
             name: 'Fill in the form',
             custom: async (ctx) => {
               const form = findForm(ctx);
-              await autoFill(form, ctx, email, message, phone);
-              for (const [selector, value] of Object.entries(overrides)) await ctx.page.locator(selector).first().fill(value);
+              const run: InboxRun | undefined = mailbox ? { token: newToken(), placed: false } : undefined;
+              if (run) inboxRuns.set(ctx.page, run);
+              await autoFill(form, ctx, email, message, phone, run?.token);
+              for (const [selector, value] of Object.entries(overrides)) {
+                // {token} lets a form without a message box carry the code in a field of the owner's choice.
+                await ctx.page.locator(selector).first().fill(run ? value.replaceAll('{token}', run.token) : value.replaceAll('{token}', ''));
+              }
+              if (!run) return;
+              // The owner's own values come last and may have replaced the text that held the code.
+              // What counts is what the form holds now: the code goes back under the owner's message text,
+              // and when no field can take it the mailbox step says "not tested" instead of missing a message.
+              run.placed = await codeIsInForm(ctx.page, run.token);
+              if (!run.placed) {
+                const box = await anyVisible(form.locator('textarea'));
+                if (box && (await box.isEditable().catch(() => false))) {
+                  // The owner's text is shortened only when the box has a length limit that would cut the code off.
+                  const max = await box.evaluate((el) => (el as HTMLTextAreaElement).maxLength).catch(() => -1);
+                  const value = withCode(await box.inputValue(), run.token, max);
+                  if (value !== undefined) await box.fill(value);
+                  run.placed = await codeIsInForm(ctx.page, run.token);
+                }
+              }
             },
           },
+          ...(mailbox ? [baselineStep] : []),
           ...(submit ? [sendStep] : []),
         ],
       },
-      { name: label(lang, 'emailDelivered'), steps: [], notTestedReason: label(lang, submit ? 'imapLater' : 'submitDisabled') },
+      mailbox
+        ? { name: label(lang, 'emailDelivered'), steps: [deliveredStep] }
+        : { name: label(lang, 'emailDelivered'), steps: [], notTestedReason: label(lang, submit ? 'inboxOff' : 'submitDisabled') },
     ],
   };
 };

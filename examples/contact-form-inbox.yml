@@ -1,0 +1,45 @@
+# A contact form whose messages are checked all the way to the mailbox.
+# JourneyGuard sends one test message a day, then signs in to a dedicated mailbox (IMAP) and
+# looks for that message. "The form says sent, but nothing arrives" becomes an alert.
+#
+# Beta: inbox verification was tested against Dovecot and GreenMail mail servers, not yet
+# against Gmail or other providers. Microsoft 365 and Outlook.com mailboxes cannot be used
+# (they do not accept a password for IMAP). Gmail needs an app password, which Google offers
+# only with 2-Step Verification switched on.
+#
+# Before you start:
+#   1. Create a mailbox only for this, e.g. forms-test@example.com, and add it as an extra
+#      recipient of the form on your site. Create it at the same mail provider as the address
+#      where your enquiries arrive: a pass proves delivery to the checked mailbox only. A mailbox
+#      on the web server itself says nothing about mail that has to reach Gmail or Microsoft 365.
+#   2. Put its password in the file .env next to this one (never in this file):
+#        JG_INBOX_PASSWORD=the-password-or-app-password
+#        TELEGRAM_BOT_TOKEN=...
+#        TELEGRAM_CHAT_ID=...
+#   3. Run: journeyguard validate
+settings:
+  language: en                        # en, el or es
+
+alerts:
+  - type: telegram
+    botToken: ${TELEGRAM_BOT_TOKEN}
+    chatId: ${TELEGRAM_CHAT_ID}
+
+sites:
+  - name: My Website
+    url: https://www.example.com
+    journeys:
+      - preset: website
+      - preset: contact-form
+        options:
+          path: /contact/
+        inbox:
+          host: imap.example.com      # your mail provider's IMAP server
+          user: forms-test@example.com
+          password: ${JG_INBOX_PASSWORD}   # must be a variable; a password written here is refused
+          # The rest is optional; these are the defaults:
+          # port: 993
+          # folder: INBOX
+          # tls: true                 # false only for localhost and private test servers
+          # wait: 3m                  # how long to wait for the message
+          # delete: true              # delete the test message once it was found

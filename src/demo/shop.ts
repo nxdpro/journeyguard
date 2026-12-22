@@ -191,6 +191,61 @@ function cartCount(req: http.IncomingMessage): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Anything that can take a raw message into a folder: the place the demo contact form sends its email to. */
+export interface DemoMailbox {
+  deliver(folder: string, raw: string): unknown;
+}
+/**
+ * What happens to the contact form's email: delivered, delivered after a delay, filed as junk, or silently lost.
+ * 'bare': the notification arrives, but its template leaves out the subject and the message text.
+ * 'reply-only': only the automatic reply to the visitor's address arrives.
+ */
+export type MailFate = 'inbox' | 'late' | 'junk' | 'lost' | 'bare' | 'reply-only';
+
+/** Quoted-printable with soft line breaks every 76 characters, as mail software writes long HTML lines. */
+function quotedPrintable(text: string): string {
+  const lines: string[] = [];
+  for (const source of text.split('\n')) {
+    let line = '';
+    for (const b of Buffer.from(source, 'utf8')) {
+      const piece = b === 61 || b > 126 || b < 32 ? `=${b.toString(16).toUpperCase().padStart(2, '0')}` : String.fromCharCode(b);
+      if (line.length + piece.length > 75) {
+        lines.push(`${line}=`);
+        line = '';
+      }
+      line += piece;
+    }
+    lines.push(line);
+  }
+  return lines.join('\r\n');
+}
+
+/** The notification email a form plugin would send for this submission (HTML, quoted-printable, encoded subject). */
+export function contactEmail(fields: URLSearchParams, kind: 'notification' | 'bare' | 'reply' = 'notification'): string {
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+  if (kind === 'bare') {
+    fields = new URLSearchParams(fields);
+    fields.delete('your-subject');
+    fields.set('your-message', '(see the site)');
+  }
+  const subject = kind === 'reply' ? 'We received your message' : `[Aegean Coffee Co.] ${fields.get('your-subject') || 'New message'}`;
+  const body = `<html><body><table><tr><td>Από / From</td><td>${esc(fields.get('your-name') ?? '')} &lt;${esc(fields.get('your-email') ?? '')}&gt;</td></tr><tr><td>Μήνυμα / Message</td><td>${esc(fields.get('your-message') ?? '')}</td></tr></table></body></html>`;
+  return [
+    'Return-Path: <wordpress@aegean-coffee.test>',
+    'From: Aegean Coffee Co. <wordpress@aegean-coffee.test>',
+    kind === 'reply' ? `To: ${fields.get('your-email') ?? ''}` : 'To: info@aegean-coffee.test',
+    kind === 'reply' ? 'Reply-To: info@aegean-coffee.test' : `Reply-To: ${fields.get('your-email') ?? ''}`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+    `Date: ${new Date().toUTCString()}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: quoted-printable',
+    '',
+    quotedPrintable(body),
+    '',
+  ].join('\r\n');
+}
+
 export interface DemoShop {
   url: string;
   port: number;
@@ -198,6 +253,10 @@ export interface DemoShop {
   orders: () => number;
   setMode: (mode: BreakMode) => void;
   mode: () => BreakMode;
+  /** Gives the contact form a mailbox to send to (none by default) and says what happens to its email. */
+  setMail: (mailbox: DemoMailbox | undefined, fate?: MailFate, lateMs?: number) => void;
+  /** Contact messages the form accepted ("sent"), whatever happened to the email afterwards. */
+  contactMessages: () => number;
   close: () => Promise<void>;
 }
 
@@ -205,6 +264,23 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
   let mode: BreakMode = initial;
   let checkoutHits = 0;
   let orders = 0;
+  let contactMessages = 0;
+  let mail: { mailbox: DemoMailbox; fate: MailFate; lateMs: number } | undefined;
+  const pending = new Set<NodeJS.Timeout>();
+
+  /** The site said "sent"; what the mail system does next is a separate story. */
+  const sendContactEmail = (form: string) => {
+    contactMessages++;
+    if (!mail || mail.fate === 'lost') return;
+    const { mailbox, fate, lateMs } = mail;
+    const raw = contactEmail(new URLSearchParams(form), fate === 'bare' ? 'bare' : fate === 'reply-only' ? 'reply' : 'notification');
+    if (fate !== 'late') return void mailbox.deliver(fate === 'junk' ? 'Junk' : 'INBOX', raw);
+    const timer = setTimeout(() => {
+      pending.delete(timer);
+      mailbox.deliver('INBOX', raw);
+    }, lateMs);
+    pending.add(timer);
+  };
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://demo');
@@ -441,7 +517,13 @@ f.className='wpcf7-form '+({mail_sent:'sent',spam:'spam',validation_failed:'inva
       if (mode === 'contact-invalid') return json(200, { status: 'validation_failed', message: 'One or more fields have an error. Please check and try again.' });
       // A hand-built form whose bot check (e.g. reCAPTCHA v3 score) turned the monitor away.
       if (mode === 'contact-robot') return json(200, { status: 'robot', message: 'Επιβεβαιώστε ότι δεν είστε ρομπότ και δοκιμάστε ξανά.' });
-      return json(200, { status: 'mail_sent', message: 'Thank you for your message. It has been sent.' });
+      let form = '';
+      req.on('data', (chunk: Buffer) => (form += chunk.toString('utf8')));
+      req.on('end', () => {
+        sendContactEmail(form);
+        json(200, { status: 'mail_sent', message: 'Thank you for your message. It has been sent.' });
+      });
+      return;
     }
 
     html(404, layout('Not found', '<h1>Page not found</h1>'));
@@ -460,8 +542,13 @@ f.className='wpcf7-form '+({mail_sent:'sent',spam:'spam',validation_failed:'inva
           mode = m;
         },
         mode: () => mode,
+        setMail: (mailbox, fate = 'inbox', lateMs = 2_000) => {
+          mail = mailbox ? { mailbox, fate, lateMs } : undefined;
+        },
+        contactMessages: () => contactMessages,
         close: () =>
           new Promise<void>((r) => {
+            for (const timer of pending) clearTimeout(timer);
             server.closeAllConnections();
             server.close(() => r());
           }),

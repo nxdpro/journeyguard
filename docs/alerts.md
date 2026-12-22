@@ -1,6 +1,6 @@
 # Alerts
 
-JourneyGuard sends an alert when a journey **breaks** (passing → failing) and when it **recovers** (failing → passing, including how long it was down). Repeated failures do not re-alert, and warnings (slow pages, intermittent failures) only appear on the dashboard: a stage with a warning ran and did not fail, so for alerts it counts as passed. With `retries: 1` (the default) a single network blip never wakes anyone up (contact forms are never retried, so a check never sends two messages).
+JourneyGuard sends an alert when a journey **breaks** (passing → failing) and when it **recovers** (failing → passing, including how long it was down). Repeated failures do not re-alert, and warnings (slow pages, intermittent failures) do not alert: they appear on the dashboard and in reports, and a "working again" message says so when one is left, for example when the test message of a contact form landed in spam. A stage with a warning ran and did not fail, so for alerts it counts as passed. With `retries: 1` (the default) a single network blip never wakes anyone up (contact forms are never retried, so a check never sends two messages).
 
 - If no channel accepted an alert (for example Telegram was briefly down), it is sent again on the next run, so an outage is never silently missed.
 - If a firewall or bot-protection challenge appears, see [Allow-listing JourneyGuard](firewalls.md) for Cloudflare, Wordfence, Sucuri and Imunify360 guidance.
@@ -18,7 +18,7 @@ journeyguard test-alerts
 
 ## What you are sent, and when
 
-A check of a journey ends in one of three ways: it **passed** (every stage it can test passed), it **failed** at a stage, or a stage **could not be tested** (the shop asks for a login, a firewall or a CAPTCHA stood in the way). From a failure alert that was delivered until the message that closes it, the alert is *open*.
+A check of a journey ends in one of three ways: it **passed** (every stage it can test passed), it **failed** at a stage, or a stage **could not be tested** (the shop asks for a login, a firewall or a CAPTCHA stood in the way, the mailbox of a contact form could not be read). From a failure alert that was delivered until the message that closes it, the alert is *open*.
 
 A stage that ran and did not fail **passed**, also when it carries a warning such as a slow page. Wherever this page says "passed", a stage with a warning is included: a slow homepage never keeps an alert open and never holds back the message that closes it.
 

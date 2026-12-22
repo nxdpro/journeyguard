@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Language, RunResult, StageStatus } from './types.js';
-import { localizeError, statusLabel, t } from './i18n.js';
+import { localizeError, localizeMailboxReason, statusLabel, t } from './i18n.js';
 import { escapeHtml as h, formatDuration } from './util.js';
 
 const CSS = readFileSync(fileURLToPath(new URL('./dashboard/styles.css', import.meta.url)), 'utf8');
@@ -27,7 +27,7 @@ export interface RenderOptions {
   runButton?: boolean;
 }
 
-const INFO_LABELS: Record<string, [string, string, string, (v: string | number | boolean) => string]> = {
+const INFO_LABELS: Record<string, [string, string, string, (v: string | number | boolean, lang: Language) => string]> = {
   homepageLoadMs: ['Homepage load', 'Φόρτωση αρχικής', 'Carga de la página de inicio', (v) => formatDuration(Number(v))],
   product: ['Product', 'Προϊόν', 'Producto', String],
   cartItems: ['Items in cart', 'Τεμάχια στο καλάθι', 'Artículos en el carrito', String],
@@ -35,6 +35,15 @@ const INFO_LABELS: Record<string, [string, string, string, (v: string | number |
   gateways: ['Payment providers', 'Πάροχοι πληρωμών', 'Proveedores de pago', String],
   form: ['Form', 'Φόρμα', 'Formulario', String],
   fieldsFilled: ['Form fields filled', 'Συμπληρωμένα πεδία', 'Campos del formulario rellenados', String],
+  // "Found", not "arrived": the mailbox is looked at every few seconds, so the message may have been there a little earlier.
+  emailArrivedAfter: ['Test email found after', 'Το δοκιμαστικό email βρέθηκε μετά από', 'Correo de prueba encontrado tras', String],
+  testMessageNotDeleted: ['Test email could not be deleted', 'Το δοκιμαστικό email δεν διαγράφηκε', 'El correo de prueba no se pudo borrar', (v, lang) => localizeMailboxReason(String(v), lang)],
+  testMessageMarkedDeleted: [
+    'Test email marked as deleted',
+    'Το δοκιμαστικό email σημειώθηκε ως διαγραμμένο',
+    'Correo de prueba marcado como borrado',
+    (_v, lang) => (lang === 'el' ? 'φεύγει στην επόμενη εκκαθάριση του γραμματοκιβωτίου' : lang === 'es' ? 'desaparece cuando se limpie el buzón' : 'it goes when the mailbox is next tidied'),
+  ],
   sslDaysLeft: ['SSL expires in (days)', 'Λήξη SSL σε (ημέρες)', 'El SSL caduca en (días)', String],
   sslIssuer: ['SSL issuer', 'Εκδότης SSL', 'Emisor del SSL', String],
   flaky: ['Passed on retry', 'Πέρασε στη 2η προσπάθεια', 'Superado al reintentar', () => '✓'],
@@ -49,7 +58,7 @@ export function infoList(info: Record<string, string | number | boolean>, lang: 
     .filter(([k]) => !['productUrl', 'cartUrl'].includes(k))
     .map(([k, v]) => {
       const label = INFO_LABELS[k];
-      return label ? [label[lang === 'el' ? 1 : lang === 'es' ? 2 : 0], label[3](v)] : [k, String(v)];
+      return label ? [label[lang === 'el' ? 1 : lang === 'es' ? 2 : 0], label[3](v, lang)] : [k, String(v)];
     });
 }
 

@@ -196,7 +196,104 @@ const GREEK_LABELS: Record<string, string> = {
 const label = (name: string) => GREEK_LABELS[name] ?? `στοιχείο «${name}»`;
 const days = (d: string) => (d === '1' ? '1 ημέρα' : `${d} ημέρες`);
 
+const SERVER_EL = 'ο διακομιστής email';
+const SERVER_ES = 'el servidor de correo';
+const CERT_EL = 'το πιστοποιητικό ασφαλείας του $1 δεν έγινε δεκτό';
+const CERT_ES = 'no se aceptó el certificado de seguridad de $1';
+const OAUTH_NOTE = / \(Microsoft 365 and Outlook\.com mailboxes accept only OAuth sign-in for IMAP, which JourneyGuard does not support, so they cannot be used\)$/.source;
+/**
+ * Why a mailbox could not be used: every reason written in src/imap.ts, src/inbox.ts and the
+ * contact-form preset, as [English pattern, Greek, Spanish]. A specific pattern comes before the
+ * general one it would also match. test/inbox.test.ts fails when a reason has no line here.
+ */
+const MAILBOX_REASONS: [RegExp, string, string][] = [
+  [/^(\S+) refused the connection on port (\d+)$/, 'ο διακομιστής $1 αρνήθηκε τη σύνδεση στη θύρα $2', 'el servidor $1 rechazó la conexión en el puerto $2'],
+  [/^(\S+) did not answer on port (\d+)$/, 'ο διακομιστής $1 δεν απάντησε στη θύρα $2', 'el servidor $1 no respondió en el puerto $2'],
+  [/^the mail server name (\S+) could not be found$/, 'δεν βρέθηκε ο διακομιστής email $1', 'no se encontró el servidor de correo $1'],
+  [
+    new RegExp(`^(\\S+) refused the user name or password(.*)${OAUTH_NOTE}`),
+    'ο διακομιστής $1 δεν δέχτηκε το όνομα χρήστη ή τον κωδικό$2 (τα γραμματοκιβώτια του Microsoft 365 και του Outlook.com δέχονται μόνο σύνδεση OAuth για IMAP, την οποία το JourneyGuard δεν υποστηρίζει, οπότε δεν μπορούν να χρησιμοποιηθούν)',
+    'el servidor $1 rechazó el usuario o la contraseña$2 (los buzones de Microsoft 365 y Outlook.com solo aceptan el inicio de sesión OAuth para IMAP, que JourneyGuard no admite, así que no se pueden usar)',
+  ],
+  [/^(\S+) refused the user name or password(.*)$/, 'ο διακομιστής $1 δεν δέχτηκε το όνομα χρήστη ή τον κωδικό$2', 'el servidor $1 rechazó el usuario o la contraseña$2'],
+  [/^the security certificate of (\S+) was not accepted: it has expired$/, `${CERT_EL}: έχει λήξει`, `${CERT_ES}: ha caducado`],
+  [/^the security certificate of (\S+) was not accepted: it is self-signed$/, `${CERT_EL}: είναι αυτο-υπογεγραμμένο`, `${CERT_ES}: es autofirmado`],
+  [/^the security certificate of (\S+) was not accepted: it was issued for another name, not for (\S+)$/, `${CERT_EL}: εκδόθηκε για άλλο όνομα και όχι για το $2`, `${CERT_ES}: se emitió para otro nombre y no para $2`],
+  [/^the security certificate of (\S+) was not accepted: it was issued for (.*), not for (\S+)$/, `${CERT_EL}: εκδόθηκε για $2 και όχι για το $3`, `${CERT_ES}: se emitió para $2 y no para $3`],
+  [/^the security certificate of (\S+) was not accepted: it could not be verified$/, `${CERT_EL}: δεν ήταν δυνατή η επαλήθευσή του`, `${CERT_ES}: no se pudo verificar`],
+  [/^the security certificate of (\S+) was not accepted: (.*)$/, `${CERT_EL}: $2`, `${CERT_ES}: $2`],
+  [
+    /^(\S+) did not start an encrypted connection \(check the port: the encrypted port is usually 993\)$/,
+    'ο διακομιστής $1 δεν ξεκίνησε κρυπτογραφημένη σύνδεση (ελέγξτε τη θύρα: η κρυπτογραφημένη θύρα είναι συνήθως η 993)',
+    'el servidor $1 no inició una conexión cifrada (revisa el puerto: el puerto cifrado suele ser el 993)',
+  ],
+  [/^the connection to (\S+) failed \((.*)\)$/, 'η σύνδεση με τον διακομιστή $1 απέτυχε ($2)', 'la conexión con el servidor $1 falló ($2)'],
+  [
+    /^(\S+) did not greet \(if this is the encrypted port, usually 993, set tls: true\)$/,
+    'ο διακομιστής $1 δεν έστειλε χαιρετισμό (αν αυτή είναι η κρυπτογραφημένη θύρα, συνήθως η 993, ορίστε tls: true)',
+    'el servidor $1 no saludó (si este es el puerto cifrado, normalmente el 993, pon tls: true)',
+  ],
+  [/^the mail server refused the connection: (.*)$/, `${SERVER_EL} αρνήθηκε τη σύνδεση: $1`, `${SERVER_ES} rechazó la conexión: $1`],
+  [/^(\S+) does not look like an IMAP mail server$/, 'το $1 δεν μοιάζει με διακομιστή email IMAP', '$1 no parece un servidor de correo IMAP'],
+  [/^(\S+) does not offer an encrypted connection on port (\d+) \(try port 993\)$/, 'ο διακομιστής $1 δεν προσφέρει κρυπτογραφημένη σύνδεση στη θύρα $2 (δοκιμάστε τη θύρα 993)', 'el servidor $1 no ofrece conexión cifrada en el puerto $2 (prueba el puerto 993)'],
+  [/^(\S+) could not start encryption: (.*)$/, 'ο διακομιστής $1 δεν μπόρεσε να ξεκινήσει την κρυπτογράφηση: $2', 'el servidor $1 no pudo iniciar el cifrado: $2'],
+  [/^(\S+) did not finish starting encryption$/, 'ο διακομιστής $1 δεν ολοκλήρωσε την έναρξη της κρυπτογράφησης', 'el servidor $1 no terminó de iniciar el cifrado'],
+  [/^(\S+) stopped answering$/, 'ο διακομιστής $1 σταμάτησε να απαντά', 'el servidor $1 dejó de responder'],
+  [/^the mail server closed the connection$/, `${SERVER_EL} έκλεισε τη σύνδεση`, `${SERVER_ES} cerró la conexión`],
+  [/^the mail server ended the session: (.*)$/, `${SERVER_EL} τερμάτισε τη συνεδρία: $1`, `${SERVER_ES} terminó la sesión: $1`],
+  [/^the mail server sent more data than expected$/, `${SERVER_EL} έστειλε περισσότερα δεδομένα από τα αναμενόμενα`, `${SERVER_ES} envió más datos de los esperados`],
+  [/^the mail server sent an answer JourneyGuard does not understand$/, `${SERVER_EL} έστειλε απάντηση που το JourneyGuard δεν καταλαβαίνει`, `${SERVER_ES} envió una respuesta que JourneyGuard no entiende`],
+  [/^the mail server did not list what it supports$/, `${SERVER_EL} δεν ανέφερε τι υποστηρίζει`, `${SERVER_ES} no indicó qué admite`],
+  [/^the mail server sent unexpected data before encryption started$/, `${SERVER_EL} έστειλε απρόσμενα δεδομένα πριν ξεκινήσει η κρυπτογράφηση`, `${SERVER_ES} envió datos inesperados antes de iniciar el cifrado`],
+  [
+    /^(\S+) does not accept a password sign-in \(it asks for a method such as OAuth, which JourneyGuard does not support\)$/,
+    'ο διακομιστής $1 δεν δέχεται σύνδεση με κωδικό (ζητά μέθοδο όπως το OAuth, την οποία το JourneyGuard δεν υποστηρίζει)',
+    'el servidor $1 no acepta el inicio de sesión con contraseña (pide un método como OAuth, que JourneyGuard no admite)',
+  ],
+  [
+    /^(\S+) only accepts a password over an encrypted connection \(set tls: true and the encrypted port, usually 993\)$/,
+    'ο διακομιστής $1 δέχεται κωδικό μόνο μέσω κρυπτογραφημένης σύνδεσης (ορίστε tls: true και την κρυπτογραφημένη θύρα, συνήθως την 993)',
+    'el servidor $1 solo acepta la contraseña por una conexión cifrada (pon tls: true y el puerto cifrado, normalmente el 993)',
+  ],
+  [/^the mail server could not list its folders: (.*)$/, `${SERVER_EL} δεν μπόρεσε να εμφανίσει τους φακέλους του: $1`, `${SERVER_ES} no pudo mostrar sus carpetas: $1`],
+  [/^the mail server could not search the folder: (.*)$/, `${SERVER_EL} δεν μπόρεσε να αναζητήσει στον φάκελο: $1`, `${SERVER_ES} no pudo buscar en la carpeta: $1`],
+  [/^the folder "(.*)" could not be opened: (.*)$/, 'ο φάκελος «$1» δεν άνοιξε: $2', 'no se pudo abrir la carpeta «$1»: $2'],
+  [/^the folder "(.*)" does not exist in this mailbox \(folders: (.*)\)$/, 'ο φάκελος «$1» δεν υπάρχει σε αυτό το γραμματοκιβώτιο (φάκελοι: $2)', 'la carpeta «$1» no existe en este buzón (carpetas: $2)'],
+  [/^the spam folder "(.*)" does not exist in this mailbox \(folders: (.*)\)$/, 'ο φάκελος ανεπιθύμητων «$1» δεν υπάρχει σε αυτό το γραμματοκιβώτιο (φάκελοι: $2)', 'la carpeta de spam «$1» no existe en este buzón (carpetas: $2)'],
+  [/^the folder "(.*)" was rebuilt on the mail server during the check$/, 'ο φάκελος «$1» δημιουργήθηκε ξανά στον διακομιστή email κατά τη διάρκεια του ελέγχου', 'la carpeta «$1» se reconstruyó en el servidor de correo durante la comprobación'],
+  [/^more than (\d+) new messages arrived in this mailbox during the check$/, 'έφτασαν περισσότερα από $1 νέα μηνύματα σε αυτό το γραμματοκιβώτιο κατά τη διάρκεια του ελέγχου', 'llegaron más de $1 mensajes nuevos a este buzón durante la comprobación'],
+  [/^the folder "(.*)" is read-only for this user$/, 'ο φάκελος «$1» είναι μόνο για ανάγνωση για αυτόν τον χρήστη', 'la carpeta «$1» es de solo lectura para este usuario'],
+  [/^the test message could not be deleted: (.*)$/, 'το δοκιμαστικό μήνυμα δεν διαγράφηκε: $1', 'no se pudo borrar el mensaje de prueba: $1'],
+  [/^the mail server refused$/, `${SERVER_EL} αρνήθηκε`, `${SERVER_ES} se negó`],
+  [/^it was not looked at before sending$/, 'δεν ελέγχθηκε πριν από την αποστολή', 'no se consultó antes del envío'],
+  [/^unexpected error \((.*)\)$/, 'απρόσμενο σφάλμα ($1)', 'error inesperado ($1)'],
+];
+/** A mailbox reason in the reader's language; a reason nobody translated stays as written. */
+export function localizeMailboxReason(reason: string, lang: Language): string {
+  if (lang === 'en') return reason;
+  for (const [pattern, el, es] of MAILBOX_REASONS) if (pattern.test(reason)) return reason.replace(pattern, lang === 'el' ? el : es);
+  return reason;
+}
+const INBOX_MISSING =
+  /^The form said the message was sent, but it did not reach the mailbox (\S+) within ([^.]+(?:\.\d+)?[a-z]+)\.(?: (\d+) other new messages? arrived in that time\.)?( A delivery failure notice that mentions the test did arrive\.)?( An automatic reply that quotes the test did arrive, but not the notification itself\.)?$/;
+const INBOX_SPAM = /^The test message arrived in the spam folder "(.*)" of (\S+), not in "(.*)"\. Messages from real customers probably end up there too\.$/;
+const INBOX_NOTICE = /^The test message arrived, but a delivery failure notice that quotes it arrived in the mailbox (\S+) too\. Another recipient of the form's mail is probably not receiving it\. The notice was left in the mailbox\.$/;
+const INBOX_PROBLEM = /^The mailbox (\S+) could not be checked: (.*)\. This is a problem with the monitor's mailbox settings, not with the website\.$/;
+const INBOX_VANISHED = /^Another program removed new mail from the mailbox (\S+) before JourneyGuard could read it.*$/;
+const INBOX_NO_FIELD = /^No field of the form carries the test code.*$/;
+const INBOX_TO_VISITOR = /^A message with the test code arrived in the mailbox (\S+), but it is addressed to (\S+), the visitor address.*$/;
+const INBOX_UNCODED = /^A new message that mentions the test's visitor address (\S+) arrived in the mailbox (\S+), but it does not contain the test code.*$/;
+
 const GREEK_ERRORS: [RegExp, Replacement][] = [
+  [INBOX_MISSING, (_m, user, wait, seen, bounce, reply) =>
+    `Η φόρμα είπε ότι το μήνυμα στάλθηκε, αλλά δεν έφτασε στο γραμματοκιβώτιο ${user} μέσα σε ${wait}.${!seen ? '' : seen === '1' ? ' Στο ίδιο διάστημα έφτασε 1 άλλο νέο μήνυμα.' : ` Στο ίδιο διάστημα έφτασαν ${seen} άλλα νέα μηνύματα.`}${bounce ? ' Έφτασε όμως ειδοποίηση αποτυχίας παράδοσης που αναφέρει τη δοκιμή.' : ''}${reply ? ' Έφτασε αυτόματη απάντηση που παραθέτει τη δοκιμή, όχι όμως η ίδια η ειδοποίηση.' : ''}`],
+  [INBOX_SPAM, 'Το δοκιμαστικό μήνυμα έφτασε στον φάκελο ανεπιθύμητων «$1» του $2 και όχι στον φάκελο «$3». Εκεί καταλήγουν πιθανότατα και τα μηνύματα των πραγματικών πελατών.'],
+  [INBOX_NOTICE, 'Το δοκιμαστικό μήνυμα έφτασε, αλλά στο γραμματοκιβώτιο $1 έφτασε και μια ειδοποίηση αποτυχίας παράδοσης που το παραθέτει. Κάποιος άλλος παραλήπτης των email της φόρμας πιθανότατα δεν τα λαμβάνει. Η ειδοποίηση έμεινε στο γραμματοκιβώτιο.'],
+  [INBOX_PROBLEM, (_m, user, reason) => `Δεν ήταν δυνατός ο έλεγχος του γραμματοκιβωτίου ${user}: ${localizeMailboxReason(reason, 'el')}. Το πρόβλημα βρίσκεται στις ρυθμίσεις γραμματοκιβωτίου του ελέγχου, όχι στην ιστοσελίδα.`],
+  [INBOX_VANISHED, 'Άλλο πρόγραμμα αφαίρεσε νέα μηνύματα από το γραμματοκιβώτιο $1 πριν προλάβει να τα διαβάσει το JourneyGuard, οπότε δεν είναι γνωστό αν έφτασε το δοκιμαστικό μήνυμα. Χρησιμοποιήστε γραμματοκιβώτιο που δεν το αδειάζει άλλο πρόγραμμα.'],
+  [INBOX_TO_VISITOR, 'Ένα μήνυμα με τον δοκιμαστικό κωδικό έφτασε στο γραμματοκιβώτιο $1, αλλά απευθύνεται στο $2, τη διεύθυνση επισκέπτη που έγραψε η δοκιμή στη φόρμα· μπορεί λοιπόν να είναι η αυτόματη απάντηση της φόρμας και όχι η ειδοποίηση προς τον ιδιοκτήτη. Ορίστε στην επιλογή «email» μια διεύθυνση που δεν παραδίδεται σε αυτό το γραμματοκιβώτιο.'],
+  [INBOX_UNCODED, 'Στο γραμματοκιβώτιο $2 έφτασε νέο μήνυμα που αναφέρει τη διεύθυνση επισκέπτη της δοκιμής ($1), αλλά δεν περιέχει τον δοκιμαστικό κωδικό, οπότε το JourneyGuard δεν μπορεί να ξέρει αν είναι η ειδοποίηση της φόρμας. Φροντίστε το email που στέλνει η φόρμα να περιλαμβάνει το κείμενο του μηνύματος ή το θέμα, ή βάλτε {token} σε ένα πεδίο που περιλαμβάνεται σε αυτό.'],
+  [INBOX_NO_FIELD, 'Κανένα πεδίο της φόρμας δεν μεταφέρει τον δοκιμαστικό κωδικό (η φόρμα δεν έχει πεδίο μηνύματος ή θέματος, η επιλογή «fields» αντικατέστησε το κείμενό τους, ή το πεδίο είναι πολύ μικρό για τον κωδικό), οπότε το γραμματοκιβώτιο δεν ελέγχθηκε. Βάλτε {token} σε μια τιμή της επιλογής «fields».'],
   [/^HTTP (\d+) on (\S+)$/, 'HTTP $1 στη σελίδα $2'],
   [/^Page did not load within (.+?): (\S+)$/, 'Η σελίδα δεν φόρτωσε μέσα σε $1: $2'],
   [/^Could not open (\S+): (.*)$/, 'Δεν ήταν δυνατό να ανοίξει η σελίδα $1: $2'],
@@ -248,6 +345,15 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
 ];
 
 const SPANISH_ERRORS: [RegExp, Replacement][] = [
+  [INBOX_MISSING, (_m, user, wait, seen, bounce, reply) =>
+    `El formulario dijo que el mensaje se había enviado, pero no llegó al buzón ${user} en ${wait}.${!seen ? '' : seen === '1' ? ' En ese tiempo llegó otro mensaje nuevo.' : ` En ese tiempo llegaron otros ${seen} mensajes nuevos.`}${bounce ? ' Sí llegó un aviso de entrega fallida que menciona la prueba.' : ''}${reply ? ' Sí llegó una respuesta automática que cita la prueba, pero no la notificación.' : ''}`],
+  [INBOX_SPAM, 'El mensaje de prueba llegó a la carpeta de spam «$1» de $2 y no a «$3». Es probable que los mensajes de los clientes reales también acaben allí.'],
+  [INBOX_NOTICE, 'El mensaje de prueba llegó, pero al buzón $1 llegó también un aviso de entrega fallida que lo cita. Es probable que otro destinatario del correo del formulario no lo esté recibiendo. El aviso se dejó en el buzón.'],
+  [INBOX_PROBLEM, (_m, user, reason) => `No se pudo comprobar el buzón ${user}: ${localizeMailboxReason(reason, 'es')}. Es un problema de los ajustes de buzón del monitor, no del sitio web.`],
+  [INBOX_VANISHED, 'Otro programa retiró correo nuevo del buzón $1 antes de que JourneyGuard pudiera leerlo, así que no se sabe si llegó el mensaje de prueba. Usa un buzón que ningún otro programa vacíe.'],
+  [INBOX_TO_VISITOR, 'Un mensaje con el código de prueba llegó al buzón $1, pero va dirigido a $2, la dirección de visitante que la prueba escribió en el formulario, así que puede ser la respuesta automática del formulario y no la notificación al propietario. Pon en la opción «email» una dirección que no se entregue en este buzón.'],
+  [INBOX_UNCODED, 'Al buzón $2 llegó un mensaje nuevo que menciona la dirección de visitante de la prueba ($1), pero no contiene el código de prueba, así que JourneyGuard no puede saber si es la notificación del formulario. Haz que el correo que envía el formulario incluya el texto del mensaje o el asunto, o pon {token} en un campo que sí incluya.'],
+  [INBOX_NO_FIELD, 'Ningún campo del formulario lleva el código de prueba (el formulario no tiene campo de mensaje ni de asunto, la opción «fields» sustituyó su texto, o el campo es demasiado corto para el código), así que no se comprobó el buzón. Pon {token} en un valor de la opción «fields».'],
   [/^HTTP (\d+) on (\S+)$/, 'HTTP $1 en la página $2'],
   [/^Page did not load within (.+?): (\S+)$/, 'La página no cargó en $1: $2'],
   [/^Could not open (\S+): (.*)$/, 'No se pudo abrir la página $1: $2'],
@@ -299,13 +405,32 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
 ];
 
 export function localizeError(text: string, lang: Language): string {
-  if (!text) return text;
-  const table = lang === 'el' ? GREEK_ERRORS : lang === 'es' ? SPANISH_ERRORS : undefined;
-  if (!table) return text;
-  for (const [pattern, translation] of table) {
+  if (!text || lang === 'en') return text;
+  const whole = translated(text, lang);
+  if (whole !== undefined) return whole;
+  // A stage with several warnings joins them with "; ": each one is translated by itself.
+  const parts = text.split('; ');
+  return parts.length > 1 ? parts.map((p) => translated(p, lang) ?? p).join('; ') : text;
+}
+
+/** The Greek or Spanish text of one message, undefined when nobody translated it. */
+function translated(text: string, lang: Language): string | undefined {
+  for (const [pattern, translation] of lang === 'el' ? GREEK_ERRORS : SPANISH_ERRORS) {
     if (pattern.test(text)) return typeof translation === 'string' ? text.replace(pattern, translation) : text.replace(pattern, translation as (...a: string[]) => string);
   }
-  return text;
+  return undefined;
+}
+
+/**
+ * A stage's warnings for an alert: in the reader's language, or undefined when one of them has
+ * no text in that language (an alert never mixes two languages in one sentence).
+ */
+export function localizeWarnings(text: string, lang: Language): string | undefined {
+  if (!text || lang === 'en') return text || undefined;
+  const whole = translated(text, lang);
+  if (whole !== undefined) return whole;
+  const parts = text.split('; ').map((p) => translated(p, lang));
+  return parts.every((p) => p !== undefined) ? parts.join('; ') : undefined;
 }
 
 const GREEK_REASONS: Record<string, string> = {

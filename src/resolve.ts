@@ -23,7 +23,7 @@ function resolveJourney(site: SiteConfig, j: JourneyConfig, id: string, fallback
   let presetRetries: number | undefined;
 
   if (j.preset) {
-    const built = PRESETS[j.preset]!(j.options ?? {}, { name: site.name, url: site.url, lang });
+    const built = PRESETS[j.preset]!(j.options ?? {}, { name: site.name, url: site.url, lang, inbox: j.inbox });
     name = j.name ?? built.name;
     stages = built.stages;
     presetInterval = built.defaultInterval;

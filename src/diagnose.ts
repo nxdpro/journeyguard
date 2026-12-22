@@ -208,6 +208,83 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'inbox-missing',
+    severity: 'critical',
+    test: has(/did not reach the mailbox/),
+    title: { en: 'The form says "sent", but the message never arrives', el: 'Η φόρμα λέει «στάλθηκε», αλλά το μήνυμα δεν φτάνει ποτέ', es: 'El formulario dice «enviado», pero el mensaje no llega' },
+    detail: {
+      en: 'Customers see a thank-you message while their enquiries are lost. Look at the mail settings of the site first (send through SMTP with a real mail provider, and check the address the form sends to), then at spam filtering: the quarantine of the mail provider and the sender address the site uses. If the notification did arrive in the mailbox, make sure it contains the message or the subject text: JourneyGuard recognises its test by the code it writes there.',
+      el: 'Οι πελάτες βλέπουν μήνυμα επιβεβαίωσης, ενώ τα μηνύματά τους χάνονται. Ελέγξτε πρώτα τις ρυθμίσεις email της ιστοσελίδας (αποστολή μέσω SMTP με κανονικό πάροχο email και τη διεύθυνση στην οποία στέλνει η φόρμα) και μετά το φιλτράρισμα spam: την καραντίνα του παρόχου email και τη διεύθυνση αποστολέα που χρησιμοποιεί η ιστοσελίδα. Αν η ειδοποίηση έφτασε στο γραμματοκιβώτιο, βεβαιωθείτε ότι περιέχει το κείμενο του μηνύματος ή το θέμα: το JourneyGuard αναγνωρίζει τη δοκιμή του από τον κωδικό που γράφει εκεί.',
+      es: 'Los clientes ven un mensaje de agradecimiento mientras sus consultas se pierden. Revisa primero los ajustes de correo del sitio (envío por SMTP con un proveedor real y la dirección a la que escribe el formulario) y después el filtrado de spam: la cuarentena del proveedor de correo y la dirección de remitente que usa el sitio. Si la notificación sí llegó al buzón, comprueba que contiene el texto del mensaje o el asunto: JourneyGuard reconoce su prueba por el código que escribe ahí.',
+    },
+  },
+  {
+    id: 'inbox-junk',
+    severity: 'warning',
+    test: has(/arrived in the spam folder/),
+    title: { en: 'Messages from the form land in spam', el: 'Τα μηνύματα της φόρμας καταλήγουν στα ανεπιθύμητα', es: 'Los mensajes del formulario acaban en spam' },
+    detail: {
+      en: 'The message was delivered, but into the spam folder, where enquiries are easily missed. Send the site\'s mail through SMTP with a sender address of your own domain (with SPF and DKIM set up), and mark the test message as "not spam" in the mailbox.',
+      el: 'Το μήνυμα παραδόθηκε, αλλά στον φάκελο ανεπιθύμητων, όπου τα μηνύματα των πελατών χάνονται εύκολα. Στέλνετε τα email της ιστοσελίδας μέσω SMTP με διεύθυνση αποστολέα από το δικό σας domain (με ρυθμισμένα SPF και DKIM) και σημειώστε το δοκιμαστικό μήνυμα ως «όχι ανεπιθύμητο» στο γραμματοκιβώτιο.',
+      es: 'El mensaje se entregó, pero en la carpeta de spam, donde las consultas pasan desapercibidas. Envía el correo del sitio por SMTP con una dirección de remitente de tu propio dominio (con SPF y DKIM configurados) y marca el mensaje de prueba como «no es spam» en el buzón.',
+    },
+  },
+  {
+    id: 'inbox-notice',
+    severity: 'warning',
+    test: has(/a delivery failure notice that quotes it arrived/),
+    title: { en: "One recipient of the form's mail is probably not receiving it", el: 'Ένας παραλήπτης των email της φόρμας πιθανότατα δεν τα λαμβάνει', es: 'Es probable que un destinatario del correo del formulario no lo reciba' },
+    detail: {
+      en: "The form's notification reached the checked mailbox, but a mail server sent back a delivery failure notice for the same message. Open the notice in the mailbox: it names the address that did not accept the mail and gives the reason. Most often it is a second recipient set in the form, or an address the mailbox forwards to (for example a Gmail address that rejects the site's mail). Correct that address or the sender settings of the site (SPF and DKIM), then delete the notice.",
+      el: 'Η ειδοποίηση της φόρμας έφτασε στο γραμματοκιβώτιο που ελέγχεται, αλλά ένας διακομιστής email επέστρεψε ειδοποίηση αποτυχίας παράδοσης για το ίδιο μήνυμα. Ανοίξτε την ειδοποίηση στο γραμματοκιβώτιο: αναφέρει τη διεύθυνση που δεν δέχτηκε το email και τον λόγο. Συνήθως πρόκειται για δεύτερο παραλήπτη που έχει οριστεί στη φόρμα, ή για διεύθυνση στην οποία προωθεί το γραμματοκιβώτιο (για παράδειγμα μια διεύθυνση Gmail που απορρίπτει τα email της ιστοσελίδας). Διορθώστε αυτή τη διεύθυνση ή τις ρυθμίσεις αποστολέα της ιστοσελίδας (SPF και DKIM) και μετά διαγράψτε την ειδοποίηση.',
+      es: 'La notificación del formulario llegó al buzón comprobado, pero un servidor de correo devolvió un aviso de entrega fallida para el mismo mensaje. Abre el aviso en el buzón: indica la dirección que no aceptó el correo y el motivo. Lo más habitual es un segundo destinatario configurado en el formulario, o una dirección a la que el buzón reenvía (por ejemplo, una dirección de Gmail que rechaza el correo del sitio). Corrige esa dirección o los ajustes de remitente del sitio (SPF y DKIM) y después borra el aviso.',
+    },
+  },
+  {
+    id: 'inbox-setup',
+    severity: 'info',
+    test: has(/could not be checked: /),
+    title: { en: 'The mailbox could not be checked', el: 'Δεν ήταν δυνατός ο έλεγχος του γραμματοκιβωτίου', es: 'No se pudo comprobar el buzón' },
+    detail: {
+      en: 'JourneyGuard could not look for its test message, so delivery was not checked this time. The website is not at fault. Check the "inbox" settings (mail server, port, user, app password) and that the mailbox is reachable from the machine JourneyGuard runs on.',
+      el: 'Το JourneyGuard δεν μπόρεσε να αναζητήσει το δοκιμαστικό του μήνυμα, οπότε η παράδοση δεν ελέγχθηκε αυτή τη φορά. Δεν φταίει η ιστοσελίδα. Ελέγξτε τις ρυθμίσεις "inbox" (διακομιστής email, θύρα, χρήστης, κωδικός εφαρμογής) και ότι το γραμματοκιβώτιο είναι προσβάσιμο από το μηχάνημα όπου τρέχει το JourneyGuard.',
+      es: 'JourneyGuard no pudo buscar su mensaje de prueba, así que esta vez no se comprobó la entrega. El sitio web no tiene la culpa. Revisa los ajustes de "inbox" (servidor de correo, puerto, usuario, contraseña de aplicación) y que el buzón sea accesible desde la máquina donde funciona JourneyGuard.',
+    },
+  },
+  {
+    id: 'inbox-shared',
+    severity: 'info',
+    test: has(/removed new mail from the mailbox/),
+    title: { en: 'Another program empties this mailbox', el: 'Άλλο πρόγραμμα αδειάζει αυτό το γραμματοκιβώτιο', es: 'Otro programa vacía este buzón' },
+    detail: {
+      en: 'New mail was taken out of the mailbox before JourneyGuard could read it (a POP3 download, a rule that moves or deletes, another mail program), so it cannot tell whether the test message arrived. The website is not at fault, and the "inbox" settings work. Use a mailbox only for this test, or stop the other program from removing new mail from the folder.',
+      el: 'Νέα μηνύματα αφαιρέθηκαν από το γραμματοκιβώτιο πριν προλάβει να τα διαβάσει το JourneyGuard (λήψη μέσω POP3, κανόνας που μετακινεί ή διαγράφει, άλλο πρόγραμμα email), οπότε δεν είναι γνωστό αν έφτασε το δοκιμαστικό μήνυμα. Δεν φταίει η ιστοσελίδα, και οι ρυθμίσεις "inbox" λειτουργούν. Χρησιμοποιήστε ένα γραμματοκιβώτιο μόνο για αυτή τη δοκιμή, ή ρυθμίστε το άλλο πρόγραμμα να μην αφαιρεί τα νέα μηνύματα από τον φάκελο.',
+      es: 'Se retiró correo nuevo del buzón antes de que JourneyGuard pudiera leerlo (una descarga por POP3, una regla que mueve o borra, otro programa de correo), así que no se sabe si llegó el mensaje de prueba. El sitio web no tiene la culpa, y los ajustes de "inbox" funcionan. Usa un buzón solo para esta prueba, o haz que el otro programa no retire el correo nuevo de la carpeta.',
+    },
+  },
+  {
+    id: 'inbox-code',
+    severity: 'info',
+    test: has(/carries the test code/),
+    title: { en: 'The test could not put its code into the form', el: 'Η δοκιμή δεν μπόρεσε να βάλει τον κωδικό της στη φόρμα', es: 'La prueba no pudo poner su código en el formulario' },
+    detail: {
+      en: 'JourneyGuard recognises its test message by a code that it writes into the message or the subject of the form. This form has no field that can hold the code, so the form was sent but the mailbox was not looked at. The website is not at fault. Choose a text field of the form whose content is included in the email, and put {token} into its value under "fields".',
+      el: 'Το JourneyGuard αναγνωρίζει το δοκιμαστικό του μήνυμα από έναν κωδικό που γράφει στο μήνυμα ή στο θέμα της φόρμας. Αυτή η φόρμα δεν έχει πεδίο που να χωρά τον κωδικό, οπότε η φόρμα στάλθηκε αλλά το γραμματοκιβώτιο δεν ελέγχθηκε. Δεν φταίει η ιστοσελίδα. Διαλέξτε ένα πεδίο κειμένου της φόρμας του οποίου το περιεχόμενο περιλαμβάνεται στο email και βάλτε {token} στην τιμή του, στην επιλογή "fields".',
+      es: 'JourneyGuard reconoce su mensaje de prueba por un código que escribe en el mensaje o en el asunto del formulario. Este formulario no tiene ningún campo donde quepa el código, así que el formulario se envió pero no se consultó el buzón. El sitio web no tiene la culpa. Elige un campo de texto del formulario cuyo contenido se incluya en el correo y pon {token} en su valor, en la opción "fields".',
+    },
+  },
+  {
+    id: 'inbox-unsure',
+    severity: 'info',
+    test: has(/does not contain the test code|may be the form's automatic reply/),
+    title: { en: 'A message arrived, but it may not be the notification', el: 'Έφτασε μήνυμα, αλλά ίσως δεν είναι η ειδοποίηση', es: 'Llegó un mensaje, pero puede no ser la notificación' },
+    detail: {
+      en: 'JourneyGuard recognises its test by a code it writes into the message and the subject of the form, and it only counts the email that the form sends to the site owner. This time it could not be sure, so delivery was not judged; nothing says that enquiries are lost. The email the form sends must include the message or the subject text, and the "email" the test types into the form must not be an address that is delivered to the checked mailbox.',
+      el: 'Το JourneyGuard αναγνωρίζει τη δοκιμή του από έναν κωδικό που γράφει στο μήνυμα και στο θέμα της φόρμας, και μετρά μόνο το email που στέλνει η φόρμα στον ιδιοκτήτη. Αυτή τη φορά δεν μπόρεσε να είναι βέβαιο, οπότε η παράδοση δεν κρίθηκε· τίποτα δεν δείχνει ότι χάνονται μηνύματα πελατών. Το email που στέλνει η φόρμα πρέπει να περιλαμβάνει το κείμενο του μηνύματος ή το θέμα, και το «email» που γράφει η δοκιμή στη φόρμα δεν πρέπει να είναι διεύθυνση που παραδίδεται στο γραμματοκιβώτιο που ελέγχεται.',
+      es: 'JourneyGuard reconoce su prueba por un código que escribe en el mensaje y en el asunto del formulario, y solo cuenta el correo que el formulario envía al propietario. Esta vez no pudo estar seguro, así que no se valoró la entrega; nada indica que se pierdan consultas. El correo que envía el formulario debe incluir el texto del mensaje o el asunto, y el «email» que la prueba escribe en el formulario no debe ser una dirección que se entregue en el buzón comprobado.',
+    },
+  },
+  {
     id: 'overlay',
     severity: 'warning',
     test: has(/covers the .* so it could not be clicked/),
