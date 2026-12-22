@@ -176,6 +176,11 @@ async function firewallName(response: Response, page: Page): Promise<string | un
 }
 
 export async function gotoUrl(ctx: StepContext, target: string, timeout: number): Promise<void> {
+  await openPage(ctx, target, timeout);
+}
+
+/** gotoUrl that also hands back the response of the navigation: its raw body is what the server really sent. */
+export async function openPage(ctx: StepContext, target: string, timeout: number): Promise<Response | null> {
   const url = resolveUrl(ctx.baseUrl, target);
   let response;
   try {
@@ -197,6 +202,7 @@ export async function gotoUrl(ctx: StepContext, target: string, timeout: number)
   }
   await ctx.page.waitForLoadState('load', { timeout: Math.min(timeout, 15_000) }).catch(() => undefined);
   await dismissOverlays(ctx.page);
+  return response;
 }
 
 export async function executeStep(step: Step, ctx: StepContext, timeout: number): Promise<void> {

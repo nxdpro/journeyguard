@@ -2,7 +2,7 @@ import type { Language, RunResult } from '../types.js';
 import { localizeError, STATUS_ICON, statusLabel, t } from '../i18n.js';
 import { escapeHtml, formatDuration } from '../util.js';
 
-export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested';
+export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started';
 
 export interface AlertMessage {
   kind: AlertKind;
@@ -23,10 +23,13 @@ export function buildMessage(
   run: RunResult,
   kind: AlertKind,
   lang: Language,
-  opts: { downForMs?: number; publicUrl?: string; screenshotPath?: string } = {},
+  opts: { downForMs?: number; publicUrl?: string; screenshotPath?: string; closesAlert?: boolean; loginBack?: boolean } = {},
 ): AlertMessage {
   const icon = kind === 'recovery' || kind === 'monitor-recovered' ? '✅' : kind === 'test' ? '🔔' : kind === 'monitor' ? '⚠️' : '❌';
-  const what = (kind === 'recovery' ? t(lang, 'journeyRecovered') : t(lang, 'journeyFailed')).replace('{journey}', run.journeyName);
+  // A login shop whose checkout page loads again and asks for a login was not seen "working again":
+  // nobody looked behind the login. Its closing message says what was seen and no more.
+  const loginBack = kind === 'recovery' && opts.loginBack === true;
+  const what = (loginBack ? t(lang, 'loginBack') : kind === 'recovery' ? t(lang, 'journeyRecovered') : t(lang, 'journeyFailed')).replace('{journey}', run.journeyName);
   const title =
     kind === 'monitor'
       ? `${icon} ${t(lang, 'monitorDown')}`
@@ -35,13 +38,35 @@ export function buildMessage(
         : kind === 'test'
           ? `${icon} JourneyGuard · ${run.siteName}: ${t(lang, 'testAlert')}`
           : `${icon} ${run.siteName}: ${what}`;
+  if (kind === 'login-started') {
+    // A checkout a guest got through before now asks for a login. That is either the owner's own
+    // change or a broken page that looks like one: say what was seen, then both readings side by
+    // side. When it closes an open failure alert it says that too, so the owner does not wait for a
+    // "working again".
+    const title2 = `⚠️ ${run.siteName}: ${t(lang, 'loginStarted').replace('{journey}', run.journeyName)}`;
+    const detail = [t(lang, 'loginStartedDetail'), opts.closesAlert ? t(lang, 'loginStartedClosesAlert') : ''].filter(Boolean).join('\n\n');
+    return {
+      kind,
+      title: title2,
+      text: `${title2}\n${run.siteUrl}\n\n${detail}`,
+      telegramHtml: `<b>${escapeHtml(title2)}</b>\n${escapeHtml(run.siteUrl)}\n\n${escapeHtml(detail)}`,
+      emailHtml: `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:640px"><h2 style="color:#b45309">${escapeHtml(title2)}</h2><p><a href="${escapeHtml(run.siteUrl)}">${escapeHtml(run.siteUrl)}</a></p><p>${escapeHtml(detail).replace(/\n/g, '<br>')}</p></body></html>`,
+      run,
+    };
+  }
   if (kind === 'untested') {
     // The journey has been "not tested" for a long time: say why, so the owner can let the monitor through.
     const stage = run.stages.find((s) => s.status === 'not_tested' && s.reason) ?? run.stages.find((s) => s.reason);
     const why = stage ? `${stage.name}: ${localizeError(stage.reason ?? '', lang)}` : '';
     const hint = run.hints[0];
-    const title2 = `⚠️ ${run.siteName}: ${t(lang, 'untested').replace('{journey}', run.journeyName)}`;
-    const detail = [t(lang, 'untestedDetail'), why, hint ? `${hint.title}: ${hint.detail}` : ''].filter(Boolean).join('\n\n');
+    // A shop that sells to logged-in customers only is not blocking the monitor: "let the monitor
+    // through" would send its owner looking for a fault that is not there. The text says what was
+    // checked and what cannot be, never that nothing is broken: behind the login nobody looked.
+    const loginOnly = run.hints.some((h) => h.id === 'login-required');
+    const title2 = `${loginOnly ? 'ℹ️' : '⚠️'} ${run.siteName}: ${t(lang, loginOnly ? 'untestedLogin' : 'untested').replace('{journey}', run.journeyName)}`;
+    const detail = loginOnly
+      ? t(lang, 'untestedLoginDetail')
+      : [t(lang, 'untestedDetail'), why, hint ? `${hint.title}: ${hint.detail}` : ''].filter(Boolean).join('\n\n');
     return {
       kind,
       title: title2,
@@ -73,6 +98,7 @@ export function buildMessage(
   const lines = [title, run.siteUrl, '', ...stageLines];
   if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${localizeError(failed.error ?? '', lang)}`);
   if (hint && kind !== 'recovery') lines.push('', `${t(lang, 'likelyCause')}: ${hint.title}`, hint.detail);
+  if (loginBack) lines.push('', t(lang, 'loginBackDetail'));
   if (kind === 'recovery' && opts.downForMs) lines.push('', `${t(lang, 'downtime')}: ${formatDuration(opts.downForMs)}`);
   if (link) lines.push('', link);
 
@@ -84,6 +110,7 @@ export function buildMessage(
   ];
   if (failed) tg.push('', `<b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}`, `<code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code>`);
   if (hint && kind !== 'recovery') tg.push('', `<b>${escapeHtml(t(lang, 'likelyCause'))}:</b> ${escapeHtml(hint.title)}`, `<i>${escapeHtml(hint.detail)}</i>`);
+  if (loginBack) tg.push('', escapeHtml(t(lang, 'loginBackDetail')));
   if (kind === 'recovery' && opts.downForMs) tg.push('', `${escapeHtml(t(lang, 'downtime'))}: ${formatDuration(opts.downForMs)}`);
   if (link) tg.push('', `<a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'dashboard'))}</a>`);
 
@@ -98,6 +125,7 @@ export function buildMessage(
     )
     .join('')}</table>
 ${failed ? `<p><b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}<br><code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code></p>` : ''}
+${loginBack ? `<p>${escapeHtml(t(lang, 'loginBackDetail'))}</p>` : ''}
 ${hint && kind !== 'recovery' ? `<p style="background:#fff7ed;border-left:4px solid #f59e0b;padding:10px 12px"><b>${escapeHtml(hint.title)}</b><br>${escapeHtml(hint.detail)}</p>` : ''}
 ${opts.screenshotPath && kind === 'failure' ? '<p><img src="cid:failure-screenshot" alt="Screenshot" style="max-width:100%;border:1px solid #ddd"></p>' : ''}
 ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'openDashboard'))}</a></p>` : ''}

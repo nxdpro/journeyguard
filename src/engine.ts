@@ -1,8 +1,8 @@
 import type { Browser } from 'playwright';
 import type { Config, ResolvedJourney, ResolvedSite, RunResult } from './types.js';
 import { launchBrowser, MonitorError, newRunId, runJourney } from './runner.js';
-import { Store, stateKey } from './store.js';
-import { buildMessage, dispatch, messageFor, transition } from './alerts/index.js';
+import { Store, stateKey, type JourneyState } from './store.js';
+import { buildMessage, dispatch, guestPassedStages, inLanguage, loginNotice, loginStage, loginStop, messageFor, outageStage, seenFixed, transition, type AlertMessage } from './alerts/index.js';
 import { redact } from './util.js';
 
 /** After this many checks in a row that could not run, the monitor itself is reported as broken. */
@@ -168,9 +168,12 @@ export class Engine {
 
     const state = await this.store.readState();
     const key = stateKey(site.id, journey.id);
-    const prev = state[key];
+    const prev = inLanguage(state[key], this.config.settings.language);
     const kind = transition(prev, run);
-    const next = {
+    const notice = loginNotice(prev, run);
+    const mark = loginStage(prev, run);
+    const login = loginStop(run) !== undefined;
+    const next: JourneyState = {
       status: run.status,
       since: prev && prev.status === run.status ? prev.since : run.startedAt,
       lastRunAt: run.startedAt,
@@ -178,28 +181,64 @@ export class Engine {
       alerted: prev?.alerted,
       // Start of the current outage; kept until it is resolved so downtime is measured correctly.
       failingSince: run.status === 'failed' ? (prev?.failingSince ?? run.startedAt) : prev?.failingSince,
+      // The furthest stage that failed during the outage: the one a later run must see working.
+      failedStage: outageStage(prev, run),
       untestedSince: run.inconclusive ? (prev?.untestedSince ?? run.startedAt) : undefined,
-      untestedAlerted: run.inconclusive ? prev?.untestedAlerted : undefined,
+      // A run that reaches the checkout login ends a stretch of runs stopped before it (a firewall, a
+      // CAPTCHA): the next stretch is counted from that run and has its own reminder.
+      loginReachedAt: login ? run.startedAt : run.inconclusive ? prev?.loginReachedAt : undefined,
+      untestedAlerted: run.inconclusive && !login ? prev?.untestedAlerted : undefined,
+      // A journey that is marked a login shop starts again without proof that a guest can buy.
+      guestPassed: guestPassedStages(prev, run).filter((name) => name !== mark),
+      lang: this.config.settings.language,
+      loginStage: mark,
+      loginReminded: mark ? prev?.loginReminded : undefined,
+    };
+    const canAlert = this.options.alert && this.config.alerts.length > 0;
+    const publicUrl = this.config.settings.dashboard.publicUrl;
+    /** True when at least one channel accepted the message; otherwise it is due again on the next run. */
+    const send = async (msg: AlertMessage): Promise<boolean> => {
+      const results = await dispatch(this.config.alerts, msg);
+      this.events.onAlert?.(msg.title, results);
+      return results.some((r) => r.ok);
     };
 
-    if (kind && this.options.alert && this.config.alerts.length) {
-      const msg = messageFor(run, kind, this.config.settings, this.store.artifactDir(site, journey, run.id), prev);
-      const results = await dispatch(this.config.alerts, msg);
-      this.events.onAlert?.(msg.title, results);
-      if (results.some((r) => r.ok)) {
+    // R1 to R5: the failure alert opens, "working again" closes.
+    if (kind && canAlert) {
+      if (await send(messageFor(run, kind, this.config.settings, this.store.artifactDir(site, journey, run.id), prev))) {
         next.alerted = kind;
-        if (kind === 'recovery') next.failingSince = undefined;
+        if (kind === 'recovery') next.failingSince = next.failedStage = undefined;
       }
-    } else if (!kind && run.status !== 'failed' && !run.inconclusive && prev?.alerted !== 'failure') {
-      next.failingSince = undefined;
+    } else if (!kind && prev?.alerted !== 'failure' && seenFixed(prev, run)) {
+      // An outage nobody was told about is over: the next one starts from a clean record.
+      next.failingSince = next.failedStage = undefined;
     }
-    // "Not tested" never alerts on its own, but forever "not tested" means nobody is watching: say so once.
-    const untestedFor = next.untestedSince ? Date.parse(run.startedAt) - Date.parse(next.untestedSince) : 0;
-    if (run.inconclusive && !next.untestedAlerted && untestedFor >= Math.max(UNTESTED_AFTER_MS, 3 * journey.intervalMs) && this.options.alert && this.config.alerts.length) {
-      const msg = buildMessage(run, 'untested', this.config.settings.language, { publicUrl: this.config.settings.dashboard.publicUrl });
-      const results = await dispatch(this.config.alerts, msg);
-      this.events.onAlert?.(msg.title, results);
-      if (results.some((r) => r.ok)) next.untestedAlerted = true;
+    // R6: a checkout a guest got through and that now asks for a login is told in this run. It is the
+    // owner's own change, or a broken page that looks like one. From here on the journey is a login
+    // shop, and an alert whose fault can no longer be seen fixed is closed by this notice, which says
+    // so. The login reminder still follows, a day after the notice.
+    if (notice && canAlert) {
+      if (await send(buildMessage(run, 'login-started', this.config.settings.language, { publicUrl, closesAlert: notice === 'closes' }))) {
+        next.loginStage = loginStop(run);
+        next.guestPassed = next.guestPassed?.filter((name) => name !== next.loginStage);
+        // The day until the reminder counts from the notice, whatever kept the journey "not tested" before it.
+        next.untestedSince = run.startedAt;
+        if (notice === 'closes') next.alerted = next.failingSince = next.failedStage = undefined;
+      }
+    }
+    // R8: "not tested" never alerts on its own, but forever "not tested" means nobody is watching: say
+    // so once. A login shop hears about its login once for as long as it asks for one. Runs that are
+    // stopped anywhere else (a firewall, a CAPTCHA) get the ordinary reminder once per stretch, on a
+    // login shop too, where the stretch is counted from the last run that reached the login. The
+    // reminder never touches an open alert (R7).
+    const reminded = login ? next.loginStage === undefined || next.loginReminded : next.untestedAlerted;
+    const since = login ? next.untestedSince : (next.loginReachedAt ?? next.untestedSince);
+    const untestedFor = since ? Date.parse(run.startedAt) - Date.parse(since) : 0;
+    if (run.inconclusive && !reminded && untestedFor >= Math.max(UNTESTED_AFTER_MS, 3 * journey.intervalMs) && canAlert) {
+      if (await send(buildMessage(run, 'untested', this.config.settings.language, { publicUrl }))) {
+        if (login) next.loginReminded = true;
+        else next.untestedAlerted = true;
+      }
     }
     state[key] = next;
     await this.store.writeState(state).catch((e: Error) => {

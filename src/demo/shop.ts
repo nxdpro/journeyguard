@@ -19,6 +19,7 @@ export const BREAK_MODES = [
   'contact-invalid',
   'contact-robot',
   'free-order',
+  'login-required',
   'cookie-banner',
   'firewall',
 ] as const;
@@ -55,6 +56,104 @@ form.checkout label,.wpcf7 label{display:block;margin:10px 0 4px}form.checkout i
 .wpcf7-response-output{margin-top:14px;padding:10px;border:2px solid transparent}.wpcf7 form.sent .wpcf7-response-output{border-color:#46b450}.wpcf7 form.failed .wpcf7-response-output{border-color:#dc3232}
 .hero{background:#fff;border:1px solid #eadfce;border-radius:12px;padding:28px;margin-bottom:28px}
 `;
+
+/** WooCommerce's "Returning customer?" login form, as the classic checkout prints it above its form. */
+const LOGIN_FORM = `<div class="woocommerce-form-login-toggle"><div class="woocommerce-info">Returning customer? <a class="showlogin" href="#">Click here to login</a></div></div>
+<form class="woocommerce-form woocommerce-form-login login" method="post" action="/my-account/" style="display:none"><label>Username or email <input name="username"></label><label>Password <input name="password" type="password"></label><button type="submit" class="woocommerce-form-login__submit" name="login" value="Log in">Log in</button></form>`;
+/** The settings the classic checkout script receives; guest "no" means an account is needed to buy. */
+const checkoutParams = (guest: 'yes' | 'no') => `<script>var wc_checkout_params={"option_guest_checkout":"${guest}","is_checkout":"1"};</script>`;
+/**
+ * Storefront prints its product search in the header of every page, in a div that also carries
+ * the class "woocommerce": that class alone says nothing about what the page shows.
+ */
+const SEARCH_WIDGET = `<div class="widget woocommerce widget_product_search"><form role="search" method="get" class="woocommerce-product-search" action="/"><input type="search" class="search-field" name="s" aria-label="Search products"><button type="submit" value="Search">Search</button></form></div>`;
+const CARD_AND_COD = `<li class="wc_payment_method payment_method_stripe"><input type="radio" name="payment_method" value="stripe" checked> <label>Credit / debit card</label></li>
+<li class="wc_payment_method payment_method_cod"><input type="radio" name="payment_method" value="cod"> <label>Cash on delivery</label></li>`;
+
+/**
+ * Checkout pages of shops where logging in matters, by shape (test pages, opened with checkoutPath).
+ * "required-*": only logged-in customers may buy, so there is no form for a guest: healthy, not testable.
+ * "offered-*": a login is offered next to a complete form: testable in full.
+ * "required-no-params": the same, on a shop whose script optimiser drops the checkout's settings.
+ * "no-form", "wiped", "acct-*": no form and no login requirement either: a real fault. The "acct-*"
+ * shops create the account at checkout, so they also say "guest checkout: no" although guests buy there.
+ * "*-warning*": the host shows PHP warnings, as HTML or as plain text. A warning next to the "log in
+ * first" sentence changes nothing; a warning where the form should be is not that sentence.
+ * "required-crash": a login form on a page that crashed is a crash.
+ * "*cut-off*": the server stopped while it was building the page, and what it printed last is plain
+ * text where the form belongs. In the browser that looks like the bare "log in first" sentence; the
+ * answer of the server has no end. "acct-fatal-plain*": an uncaught PHP error shown as plain text
+ * after the top of the page was sent, below a header too long for the error to count as an error page.
+ */
+/** What PHP prints for a warning when the host shows errors: as HTML, or as one line of plain text. */
+const PHP_WARNING_HTML = `<br />
+<b>Warning</b>:  Undefined array key "postcode" in <b>/var/www/html/wp-content/plugins/delivery-addon/addon.php</b> on line <b>6</b><br />
+`;
+const PHP_WARNING_PLAIN = `
+Warning: Undefined array key "postcode" in /var/www/html/wp-content/plugins/delivery-addon/addon.php on line 6
+`;
+const NOTICES = '<div class="woocommerce-notices-wrapper"></div>';
+/** Where the server stops sending: nothing after this mark reaches the browser, closing tags included. */
+const CUT = '<!--the server stops here-->';
+const DIED_WITH_TEXT = 'Checkout add-on: licence could not be verified. Please contact support.';
+const PHP_FATAL_PLAIN = `
+Fatal error: Uncaught Error: Call to undefined function delivery_addon_boot() in /var/www/html/wp-content/plugins/delivery-addon/addon.php:3
+Stack trace:
+#0 /var/www/html/wp-includes/class-wp-hook.php(341): {closure}('')
+#1 /var/www/html/wp-includes/plugin.php(522): WP_Hook->do_action(Array)
+#2 {main}
+  thrown in /var/www/html/wp-content/plugins/delivery-addon/addon.php on line 3
+`;
+/** A menu with enough words to push the checkout area far down the page text. */
+const LONG_MENU = `<nav class="mega-menu">${Array.from({ length: 60 }, (_, i) => `<a href="/shop/?cat=${i}">Single origin coffee, region ${i}</a>`).join(' ')}</nav>`;
+const LOGIN_CHECKOUTS: Record<string, string> = {
+  // Login reminder off: WooCommerce prints one bare sentence, here in Greek.
+  'required-bare': `<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div><div class="woocommerce-notices-wrapper"></div>Πρέπει να συνδεθείτε για να ολοκληρώσετε την αγορά.</div>${checkoutParams('no')}`,
+  // The block checkout swaps its whole form for a prompt, a moment after the page has loaded.
+  'required-blocks': `<div class="wp-block-woocommerce-checkout wc-block-checkout is-loading" id="co"></div>
+<script>setTimeout(function(){var c=document.getElementById('co');c.className='wp-block-woocommerce-checkout wc-block-checkout';c.innerHTML='<div class="wc-block-must-login-prompt">Πρέπει να συνδεθείτε για να ολοκληρώσετε την αγορά. <a href="/my-account/">Σύνδεση</a></div>';},300);</script>`,
+  // Guest checkout off, but an account is created at checkout: the form is all there.
+  offered: `<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div>${LOGIN_FORM}<form name="checkout" method="post" class="checkout woocommerce-checkout" action="/order/">
+<label for="billing_email">Email address</label><input id="billing_email" name="billing_email" type="email">
+<label for="account_password">Create account password</label><input id="account_password" name="account_password" type="password">
+<div id="payment" class="woocommerce-checkout-payment"><ul class="wc_payment_methods payment_methods methods">${CARD_AND_COD}</ul><button type="submit" class="button alt" name="woocommerce_checkout_place_order" id="place_order" value="Place order">Place order</button></div></form></div>${checkoutParams('no')}`,
+  'offered-blocks': `<div class="wp-block-woocommerce-checkout wc-block-checkout"><form class="wc-block-components-form wc-block-checkout__form" action="/order/" method="post">
+<a class="wc-block-checkout__login-prompt" href="/my-account/">Log in</a><label for="email">Email address</label><input id="email" type="email">
+<div class="wc-block-checkout__payment-method"><label><input type="radio" name="radio-control-wc-payment-method-options" value="stripe" checked> <span class="wc-block-components-radio-control__label">Credit / debit card</span></label>
+<label><input type="radio" name="radio-control-wc-payment-method-options" value="cod"> <span class="wc-block-components-radio-control__label">Cash on delivery</span></label></div>
+<button type="submit" class="wc-block-components-checkout-place-order-button">Place Order</button></form></div>`,
+  'required-no-params': `<div class="woocommerce">${LOGIN_FORM}<div class="woocommerce-notices-wrapper"></div>You must be logged in to checkout.</div>`,
+  'required-crash': `<div class="woocommerce">${NOTICES}${LOGIN_FORM}${NOTICES}You must be logged in to checkout.</div><p>There has been a critical error on this website.</p>${checkoutParams('no')}`,
+  'no-form': `<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div></div>${checkoutParams('yes')}`,
+  // The page lost its content altogether; the shop's settings are still printed by the theme.
+  wiped: `<p>&nbsp;</p>${checkoutParams('no')}`,
+  // The same on a shop whose optimiser hides the settings: nothing at all says "checkout" here.
+  'wiped-no-params': `<p>&nbsp;</p>`,
+  // The checkout template printed its notices and the login offer, and then no form (a broken override).
+  'acct-no-form': `<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div>${LOGIN_FORM}</div>${checkoutParams('no')}`,
+  // Login required for real, on a host that shows the warnings of an add-on above the checkout.
+  'required-warning': `<div class="woocommerce">${NOTICES}${PHP_WARNING_HTML}${LOGIN_FORM}${NOTICES}You must be logged in to checkout.</div>${checkoutParams('no')}`,
+  'required-warning-plain': `<div class="woocommerce">${NOTICES}${PHP_WARNING_PLAIN}${NOTICES}You must be logged in to checkout.</div>${checkoutParams('no')}`,
+  // The form template is empty (a failed update) and the only text left in the checkout is a PHP
+  // warning: on a shop that creates the account at checkout, and on one that sells to guests but
+  // whose optimiser hides the settings. Guests cannot buy on either.
+  'acct-no-form-warning': `<div class="woocommerce">${NOTICES}${PHP_WARNING_HTML}</div>${checkoutParams('no')}`,
+  'acct-no-form-warning-plain': `<div class="woocommerce">${NOTICES}${PHP_WARNING_PLAIN}</div>${checkoutParams('no')}`,
+  'no-form-warning-no-params': `<div class="woocommerce">${NOTICES}${PHP_WARNING_HTML}</div>`,
+  'no-form-warning-plain-no-params': `<div class="woocommerce">${NOTICES}${PHP_WARNING_PLAIN}</div>`,
+  // Something else left text in the checkout, but not where WooCommerce prints its sentence.
+  'acct-no-form-stray-text': `<div class="woocommerce">${NOTICES}Free delivery over €30${LOGIN_FORM}</div>${checkoutParams('no')}`,
+  // A plugin ended the page with a message right after the notices: on a shop that creates the
+  // account at checkout, and on one that sells to guests but whose optimiser hides the settings.
+  'acct-cut-off-text': `${checkoutParams('no')}<div class="woocommerce">${NOTICES}${DIED_WITH_TEXT}${CUT}`,
+  'cut-off-text-no-params': `<div class="woocommerce">${NOTICES}${DIED_WITH_TEXT}${CUT}`,
+  // An uncaught PHP error at the same spot, shown as plain text. The second page was closed by an
+  // output handler all the same: a stack trace is never the "log in first" sentence.
+  'acct-fatal-plain-cut-off': `${checkoutParams('no')}${LONG_MENU}<div class="woocommerce">${NOTICES}${PHP_FATAL_PLAIN}${CUT}`,
+  'acct-fatal-plain': `${checkoutParams('no')}${LONG_MENU}<div class="woocommerce">${NOTICES}${PHP_FATAL_PLAIN}</div>`,
+  // WooCommerce refuses the cart: nobody can check out, logged in or not.
+  'acct-cart-error': `<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div><p>There are some issues with the items in your cart. Please go back to the cart page and resolve these issues before checking out.</p><p><a class="button wc-backward" href="/cart/">Return to cart</a></p></div>${checkoutParams('no')}`,
+};
 
 /**
  * A GDPR banner like many Greek shops have: it covers the whole
@@ -227,14 +326,17 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
       if (mode === 'cart-session' || !cartCount(req)) {
         return html(200, layout('Cart', '<h1>Cart</h1><p class="cart-empty woocommerce-info">Your cart is currently empty.</p>'));
       }
+      // Wholesale and members-only shops: guests get the login form where the checkout form belongs.
+      if (mode === 'login-required') {
+        return html(200, layout('Checkout', `${SEARCH_WIDGET}<h1>Checkout</h1><div class="woocommerce">${NOTICES}${LOGIN_FORM}${NOTICES}You must be logged in to checkout.</div>${checkoutParams('no')}`));
+      }
       // WooCommerce leaves out the payment methods when the order total is zero.
       const methods =
         mode === 'free-order'
           ? ''
           : mode === 'payment'
           ? '<ul class="wc_payment_methods payment_methods methods"><li class="woocommerce-notice woocommerce-notice--info woocommerce-info">Sorry, it seems that there are no available payment methods. Please contact us if you require assistance.</li></ul>'
-          : `<ul class="wc_payment_methods payment_methods methods"><li class="wc_payment_method payment_method_stripe"><input type="radio" name="payment_method" value="stripe" checked> <label>Credit / debit card</label></li>
-<li class="wc_payment_method payment_method_cod"><input type="radio" name="payment_method" value="cod"> <label>Cash on delivery</label></li></ul>`;
+          : `<ul class="wc_payment_methods payment_methods methods">${CARD_AND_COD}</ul>`;
       return html(
         200,
         layout(
@@ -245,6 +347,17 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
 <div id="payment" class="woocommerce-checkout-payment">${methods}<button type="submit" class="button alt" name="woocommerce_checkout_place_order" id="place_order" value="Place order">Place order</button></div></form>`,
         ),
       );
+    }
+
+    const loginCheckout = /^\/login-checkout\/([a-z-]+)\/$/.exec(path)?.[1];
+    // "required-script-after-html": a finished "log in first" page with a statistics snippet printed
+    // after its closing tag, as an auto-appended file or a shutdown hook does.
+    const afterHtml = loginCheckout === 'required-script-after-html';
+    const shape = LOGIN_CHECKOUTS[afterHtml ? 'required-bare' : (loginCheckout ?? '')];
+    if (shape) {
+      const page = layout('Checkout', `${SEARCH_WIDGET}<h1>Checkout</h1>${shape}`);
+      if (afterHtml) return html(200, `${page}\n<script>window.shopStats=1;</script>\n`);
+      return html(200, page.includes(CUT) ? page.slice(0, page.indexOf(CUT)) : page);
     }
 
     if (path === '/order/') {

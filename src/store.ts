@@ -1,19 +1,43 @@
 import { mkdir, readdir, readFile, rm, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
-import type { ResolvedJourney, ResolvedSite, RunResult, RunStatus } from './types.js';
+import type { Language, ResolvedJourney, ResolvedSite, RunResult, RunStatus } from './types.js';
 
 export interface JourneyState {
   status: RunStatus;
   since: string;
   lastRunAt: string;
   lastRunId: string;
-  /** The last alert that actually reached at least one channel. */
+  /** The last alert that actually reached at least one channel. 'failure' means an alert is open. */
   alerted?: 'failure' | 'recovery';
   /** When the outage that was alerted on started, for the downtime in the recovery message. */
   failingSince?: string;
-  /** Since when every run of this journey has been "not tested" (firewall, CAPTCHA, a banner in the way). */
+  /** The furthest stage that failed during the current outage: when it passes again, the outage is over. */
+  failedStage?: string;
+  /**
+   * Stages a guest got through (passed, with or without a warning) the last time they were tested with
+   * success. Tells a shop a guest could buy from, which gets the login notice, from one that has asked
+   * for a login as long as anyone knows. The login stage leaves the list when the journey is marked
+   * a login shop.
+   */
+  guestPassed?: string[];
+  /** The report language of the stage names stored here (`failedStage`, `loginStage`, `guestPassed`). */
+  lang?: Language;
+  /**
+   * The "login shop" mark: the stage that is known to ask customers to log in first. Set without a
+   * word when no guest was ever seen to get through that stage, or by the login notice; cleared only
+   * when a guest gets through that stage again.
+   */
+  loginStage?: string;
+  /** The owner already has the reminder for this period of login requirement. */
+  loginReminded?: boolean;
+  /** Since when every run of this journey has been "not tested" (firewall, CAPTCHA, a banner in the way, a checkout login). */
   untestedSince?: string;
-  /** Whether the owner was already told that this journey cannot be tested. */
+  /**
+   * The last of those runs that stopped at a checkout login. Runs that are stopped anywhere else are
+   * counted from it: reaching the login ends one stretch of them, and the next has its own reminder.
+   */
+  loginReachedAt?: string;
+  /** Whether the owner was already told that this journey cannot be tested, for the current stretch of runs stopped by something other than a checkout login. */
   untestedAlerted?: boolean;
 }
 

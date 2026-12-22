@@ -1,7 +1,8 @@
+import type { Response } from 'playwright';
 import type { StepContext } from '../types.js';
-import { gotoUrl, locate, NotTestedError, safeClick, StepError } from '../steps.js';
+import { gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
 import { resolveUrl } from '../util.js';
-import { detectGateways, GATEWAY_SIGNATURES, hrefOf, noFatalErrors, pageText, plain, pollJson, recordLoadTime } from './common.js';
+import { assertNoErrorPage, detectGateways, GATEWAY_SIGNATURES, hrefOf, noFatalErrors, pageText, plain, pollJson, recordLoadTime } from './common.js';
 import { label, optBool, optStr, optStrings, type PresetBuilder } from './options.js';
 
 interface StoreProduct {
@@ -41,6 +42,70 @@ const PAYMENT_METHOD_ITEMS = [
 ].join(', ');
 const PLACE_ORDER = ['#place_order', '.wc-block-components-checkout-place-order-button'];
 const EMPTY_CART = ['.cart-empty', '.wc-empty-cart-message', '.wc-block-cart__empty-cart__title', '.wc-block-checkout-empty', '.wc-block-checkout-empty__title'];
+/** Said (and translated in i18n.ts) when the shop sells to logged-in customers only. */
+const LOGIN_REQUIRED =
+  'The shop requires customers to log in before checkout, so the guest check stops here. The checkout form and the payment methods were not checked: JourneyGuard never logs in.';
+
+/**
+ * Runs in the page. 'login' when WooCommerce shows "log in first" where the checkout form belongs
+ * (guest checkout off and no account creation at checkout). Markup only, never the wording: shops
+ * run in any language. A checkout that merely offers a login still has its form, and a page that
+ * lost its form for any other reason is left to fail as a real fault.
+ * For the classic checkout this is only half of the answer: a page the server stopped building at
+ * that very spot looks the same in the browser, so the caller also asks finishedByServer().
+ * 'php-fatal' when an uncaught PHP error is printed in that place instead.
+ */
+function loginRequiredInPage(): 'login' | 'php-fatal' | false {
+  // Block checkout: the block replaces the whole form with this prompt.
+  const prompt = document.querySelector('.wc-block-must-login-prompt');
+  if (prompt) return prompt.getClientRects().length > 0 ? 'login' : false;
+  if (document.querySelector('form.woocommerce-checkout, form.checkout, .wc-block-checkout')) return false;
+  // "Guest checkout off" alone proves nothing (shops that create the account at checkout say it
+  // too, and show their form to guests), but "on" rules a login requirement out.
+  const guest = (window as unknown as { wc_checkout_params?: { option_guest_checkout?: string } }).wc_checkout_params?.option_guest_checkout;
+  if (guest === 'yes') return false;
+  // Classic checkout: its template prints the notices, then the "log in first" sentence as bare
+  // text, and stops. So the sentence is the last thing in the shortcode's wrapper and comes right
+  // after the notices area. An emptied page has no such wrapper (themes put the same class on
+  // their widgets, which have no notices area), and "problems with your cart" comes as paragraphs
+  // with a way back to the cart.
+  for (const shell of Array.from(document.querySelectorAll('div.woocommerce'))) {
+    if (shell.querySelector('.woocommerce-error, .wc-backward')) continue;
+    // White space between tags and comments say nothing.
+    const nodes = Array.from(shell.childNodes).filter((n) => n.nodeType === 1 || (n.nodeType === 3 && (n.textContent ?? '').trim() !== ''));
+    const last = nodes[nodes.length - 1];
+    const before = nodes[nodes.length - 2];
+    if (!last || last.nodeType !== 3) continue;
+    if (!before || before.nodeType !== 1 || !(before as Element).matches('.woocommerce-notices-wrapper')) continue;
+    // A checkout that lost its form on a host that shows PHP errors leaves text here too, and that
+    // is a fault. PHP names its messages in English in any shop language, and an uncaught error
+    // comes with a stack trace: such text is never the "log in first" sentence.
+    const text = last.textContent ?? '';
+    if (/Fatal error:|Stack trace:|thrown in/.test(text)) return 'php-fatal';
+    if (/Warning:/.test(text)) continue;
+    // Its other one-line messages (notices, deprecations) always end "in <file> on line <n>".
+    const said = text.split('\n').filter((line) => line.trim() !== '' && !/ in .+ on line \d+\s*$/.test(line));
+    if (said.length > 0) return 'login';
+  }
+  return false;
+}
+
+/** Said when the classic checkout stops where its form belongs and the server never finished the page. */
+const CUT_OFF = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often a plugin that ends the page early, or a PHP error)';
+
+/**
+ * True when the raw answer of the server carries the closing html tag after the checkout wrapper.
+ * The browser closes every open tag by itself, so the page it shows always looks complete; only the
+ * bytes that were sent tell a finished page from one that was cut off while it was being built, and
+ * a page that was cut off has no closing tag at all. What follows the tag says nothing: page caches
+ * sign there, and statistics snippets or a notice printed at shutdown land there too. An answer that
+ * cannot be read is not a finished page.
+ */
+async function finishedByServer(response: Response | null): Promise<boolean> {
+  const body = (response ? await response.text().catch(() => '') : '').toLowerCase();
+  const wrapper = body.search(/<div[^>]*\sclass=["']?[^"'>]*\bwoocommerce\b/);
+  return body.lastIndexOf('</html>') > wrapper;
+}
 
 async function findProductUrl(ctx: StepContext, shopPath: string): Promise<string> {
   // 1) The WooCommerce Store API lists products without depending on the theme's markup.
@@ -245,14 +310,30 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
               const url = checkoutPath
                 ? resolveUrl(ctx.baseUrl, checkoutPath)
                 : ((await hrefOf(ctx, CHECKOUT_LINKS)) ?? resolveUrl(ctx.baseUrl, '/checkout/'));
-              await gotoUrl(ctx, url, ctx.timeoutMs);
-              // The block checkout renders asynchronously: wait for the form or the empty-cart state.
+              const response = await openPage(ctx, url, ctx.timeoutMs);
+              // The block checkout renders asynchronously: wait for the form, the empty-cart state
+              // or the "log in first" state, whichever shows up.
               const outcome = await Promise.race([
                 locate(ctx.page, EMAIL_FIELD).waitFor({ state: 'visible', timeout: ctx.timeoutMs }).then(() => 'form', () => 'unknown'),
                 locate(ctx.page, EMPTY_CART).waitFor({ state: 'visible', timeout: ctx.timeoutMs }).then(() => 'empty', () => 'unknown'),
+                ctx.page.waitForFunction(loginRequiredInPage, undefined, { timeout: ctx.timeoutMs }).then((found) => found.jsonValue(), () => 'unknown'),
               ]);
               if (outcome === 'empty') {
                 throw new StepError('Checkout sent us back to an empty cart: the cart session was lost (often page caching on cart/checkout or a cookie problem)');
+              }
+              // Far down a long page the error-page check would not look for it: name it here.
+              if (outcome === 'php-fatal') throw new StepError('Page shows an error: PHP fatal error');
+              // A members-only or wholesale shop is healthy: say what a guest cannot see instead of failing.
+              if (outcome === 'login') {
+                // A crashed page can still print a login form: an error page is a fault, whatever else it shows.
+                await assertNoErrorPage(ctx);
+                // WooCommerce ends the classic checkout with its "log in first" sentence, and so does
+                // a page that died at that spot with a message. Only the first one was sent to the
+                // end. The block checkout says it with a prompt of its own, which nothing else prints.
+                const blockPrompt = (await ctx.page.locator('.wc-block-must-login-prompt').count()) > 0;
+                if (!blockPrompt && !(await finishedByServer(response))) throw new StepError(CUT_OFF);
+                ctx.info.loginRequired = true;
+                throw new NotTestedError(LOGIN_REQUIRED);
               }
             },
           },

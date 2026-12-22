@@ -263,6 +263,17 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'login-required',
+    severity: 'info',
+    test: has(/requires customers to log in before checkout/),
+    title: { en: 'Checkout is for logged-in customers only', el: 'Το ταμείο είναι μόνο για συνδεδεμένους πελάτες', es: 'El proceso de compra es solo para clientes con sesión iniciada' },
+    detail: {
+      en: 'This is how the shop is set up, not a fault: guest checkout is off and accounts cannot be created at checkout (WooCommerce › Settings › Accounts & Privacy). JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops at the login. Make a test purchase by hand from time to time. If guests should be able to buy, switch guest checkout back on.',
+      el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: η αγορά ως επισκέπτης είναι απενεργοποιημένη και δεν δημιουργείται λογαριασμός στο ταμείο (WooCommerce › Ρυθμίσεις › Απόρρητο & Λογαριασμοί). Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά στη σύνδεση. Κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, ενεργοποιήστε ξανά την αγορά ως επισκέπτης.',
+      es: 'Así está configurada la tienda, no es una avería: la compra como invitado está desactivada y no se pueden crear cuentas durante el proceso de compra (WooCommerce › Ajustes › Cuentas y privacidad). JourneyGuard entra como invitado, así que comprueba la web, los productos y el carrito y se detiene en el inicio de sesión. Haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, vuelve a activar la compra como invitado.',
+    },
+  },
+  {
     id: 'safe-mode',
     severity: 'info',
     test: has(/Safe mode blocked/),

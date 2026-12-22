@@ -40,6 +40,7 @@ const INFO_LABELS: Record<string, [string, string, string, (v: string | number |
   flaky: ['Passed on retry', 'Πέρασε στη 2η προσπάθεια', 'Superado al reintentar', () => '✓'],
   variationSelected: ['Product options chosen', 'Επιλογές προϊόντος', 'Opciones de producto elegidas', () => '✓'],
   freeOrder: ['Free order (no payment step)', 'Δωρεάν παραγγελία (χωρίς πληρωμή)', 'Pedido gratuito (sin paso de pago)', () => '✓'],
+  loginRequired: ['Login required before checkout', 'Απαιτείται σύνδεση πριν από το ταμείο', 'Inicio de sesión obligatorio antes del proceso de compra', () => '✓'],
 };
 
 /** Human-readable observations, hiding internal values such as URLs used between stages. */

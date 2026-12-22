@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 - `check --json` and `run --json` print exactly one JSON document on standard output; the "report written" note now goes to standard error.
 - `check --json` answers with a document when the address cannot be opened (`unreachable`) or is not a web address (`invalid`), so a program can tell an outage from a mistake.
+- **What you are sent, and when** is now one short table ([Alerts](https://github.com/nxdpro/journeyguard/blob/main/docs/alerts.md#what-you-are-sent-and-when)): every failure alert is closed by exactly one message, and "working again" is sent only when the stage that failed was seen working. State files from 0.1.1 keep working.
+- A checkout that a guest could use and that now asks for a login is reported at once: either you changed the setting, or the page is broken. Webhooks receive it as the new event `login-started`.
+
+### Fixed
+- WooCommerce shops that require customers to log in before checkout were reported as broken. The checkout is now *not tested*, with a hint that says why, and the website, products and cart are still checked on every run. A checkout page that is cut off, emptied or shows an error is still a failure.
 
 ## [0.1.1] - 2026-11-08
 

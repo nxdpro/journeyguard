@@ -47,6 +47,13 @@ const STRINGS = {
     justNow: 'just now',
     untested: '«{journey}» could not be tested for a while',
     untestedDetail: 'Every check of this journey since then was stopped before it could finish, so a real problem here would go unnoticed. Let the monitor through, or adjust the journey, and it will be checked again.',
+    untestedLogin: '«{journey}» is only checked up to the checkout login',
+    untestedLoginDetail: 'This shop asks customers to log in before checkout and JourneyGuard never logs in, so every check stops there. Checked on every run: the website, the products and the cart. Not checked: the checkout form and the payment methods, because they are behind the login. A problem there would go unnoticed, so make a test purchase by hand from time to time. If your shop does not require a login before checkout, open the checkout page in a private window and look at it: a guest is not shown the checkout form there. This is a reminder, not an alarm.',
+    loginStarted: '«{journey}»: the checkout can no longer be tested',
+    loginStartedDetail: 'The checkout page now shows a guest a login requirement in place of the checkout form. JourneyGuard never logs in, so from now on every check stops at that login. There are two possible reasons. Either you switched guest checkout off yourself: then nothing is wrong, and the website, the products and the cart are still checked on every run. Or you did not: then the checkout page may be broken, so open it in a private window and look at it now.',
+    loginStartedClosesAlert: 'The problem reported earlier can no longer be confirmed as fixed, because the checks no longer get that far. No "working again" message will follow for it.',
+    loginBack: '«{journey}»: the checkout page loads again and asks customers to log in',
+    loginBackDetail: 'JourneyGuard cannot test beyond the login.',
   },
   el: {
     passed: 'Επιτυχία',
@@ -94,6 +101,13 @@ const STRINGS = {
     justNow: 'μόλις τώρα',
     untested: 'Η διαδρομή «{journey}» δεν ελέγχεται εδώ και καιρό',
     untestedDetail: 'Κάθε έλεγχος αυτής της διαδρομής σταματά πριν ολοκληρωθεί, οπότε ένα πραγματικό πρόβλημα εδώ θα περνούσε απαρατήρητο. Επιτρέψτε στον έλεγχο να περάσει ή προσαρμόστε τη διαδρομή, και θα ελέγχεται ξανά κανονικά.',
+    untestedLogin: 'Η διαδρομή «{journey}» ελέγχεται μόνο μέχρι τη σύνδεση στο ταμείο',
+    untestedLoginDetail: 'Το κατάστημα ζητά από τους πελάτες να συνδεθούν πριν από το ταμείο και το JourneyGuard δεν συνδέεται ποτέ, οπότε κάθε έλεγχος σταματά εκεί. Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και το καλάθι. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής, επειδή βρίσκονται πίσω από τη σύνδεση. Ένα πρόβλημα εκεί θα περνούσε απαρατήρητο, οπότε κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, ανοίξτε τη σελίδα του ταμείου σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την: ο επισκέπτης δεν βλέπει εκεί τη φόρμα του ταμείου. Αυτό είναι υπενθύμιση, όχι συναγερμός.',
+    loginStarted: 'Διαδρομή «{journey}»: το ταμείο δεν μπορεί πλέον να ελεγχθεί',
+    loginStartedDetail: 'Η σελίδα του ταμείου δείχνει τώρα στον επισκέπτη απαίτηση σύνδεσης στη θέση της φόρμας του ταμείου. Το JourneyGuard δεν συνδέεται ποτέ, οπότε από εδώ και πέρα κάθε έλεγχος σταματά σε αυτή τη σύνδεση. Υπάρχουν δύο πιθανές εξηγήσεις. Είτε απενεργοποιήσατε εσείς την αγορά ως επισκέπτης: τότε δεν υπάρχει πρόβλημα, και η ιστοσελίδα, τα προϊόντα και το καλάθι συνεχίζουν να ελέγχονται σε κάθε εκτέλεση. Είτε δεν την απενεργοποιήσατε: τότε η σελίδα του ταμείου μπορεί να έχει βλάβη, οπότε ανοίξτε τη σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την τώρα.',
+    loginStartedClosesAlert: 'Το πρόβλημα για το οποίο ειδοποιηθήκατε νωρίτερα δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε, επειδή οι έλεγχοι δεν φτάνουν πια μέχρι εκεί. Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά» για αυτό.',
+    loginBack: 'Διαδρομή «{journey}»: η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν',
+    loginBackDetail: 'Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση.',
   },
   es: {
     passed: 'Correcto',
@@ -141,6 +155,13 @@ const STRINGS = {
     justNow: 'ahora mismo',
     untested: '«{journey}» lleva tiempo sin poder comprobarse',
     untestedDetail: 'Desde entonces, cada comprobación de este recorrido se detiene antes de terminar, así que un problema real aquí pasaría desapercibido. Deja pasar la comprobación o ajusta el recorrido, y volverá a comprobarse con normalidad.',
+    untestedLogin: '«{journey}» solo se comprueba hasta el inicio de sesión del proceso de compra',
+    untestedLoginDetail: 'Esta tienda pide a los clientes que inicien sesión antes del proceso de compra y JourneyGuard nunca inicia sesión, así que cada comprobación se detiene ahí. Se comprueban en cada ejecución: la web, los productos y el carrito. No se comprueban: el formulario del proceso de compra y los métodos de pago, porque están detrás del inicio de sesión. Un problema ahí pasaría desapercibido, así que haz una compra de prueba manualmente de vez en cuando. Si tu tienda no exige iniciar sesión antes del proceso de compra, abre la página del proceso de compra en una ventana privada y revísala: un invitado no ve ahí el formulario. Esto es un recordatorio, no una alarma.',
+    loginStarted: '«{journey}»: el proceso de compra ya no se puede comprobar',
+    loginStartedDetail: 'La página del proceso de compra pide ahora a un invitado que inicie sesión en lugar de mostrarle el formulario. JourneyGuard nunca inicia sesión, así que a partir de ahora cada comprobación se detiene en ese inicio de sesión. Hay dos explicaciones posibles. O has desactivado tú la compra como invitado: entonces no pasa nada, y la web, los productos y el carrito se siguen comprobando en cada ejecución. O no la has desactivado: entonces puede que la página del proceso de compra esté averiada, así que ábrela en una ventana privada y revísala ahora.',
+    loginStartedClosesAlert: 'El problema del que se avisó antes ya no se puede confirmar como resuelto, porque las comprobaciones ya no llegan hasta ahí. No habrá un mensaje de «vuelve a funcionar» para él.',
+    loginBack: '«{journey}»: la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión',
+    loginBackDetail: 'JourneyGuard no puede comprobar más allá del inicio de sesión.',
   },
 } as const;
 
@@ -191,6 +212,7 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^Clicked "add to cart" but the cart is still empty$/, 'Πατήθηκε η «Προσθήκη στο καλάθι», αλλά το καλάθι έμεινε άδειο'],
   [/^No confirmation that the product was added to the cart$/, 'Δεν εμφανίστηκε επιβεβαίωση ότι το προϊόν μπήκε στο καλάθι'],
   [/^The product options could not be selected.*$/, 'Δεν ήταν δυνατό να επιλεγούν οι επιλογές του προϊόντος: το κουμπί «Προσθήκη στο καλάθι» έμεινε ανενεργό'],
+  [/^The checkout page is cut off where the checkout form belongs.*$/, 'Η σελίδα του ταμείου κόβεται εκεί που θα έπρεπε να είναι η φόρμα: ο server σταμάτησε πριν ολοκληρώσει τη σελίδα (συνήθως ένα πρόσθετο που τερματίζει τη σελίδα πρόωρα ή σφάλμα PHP)'],
   [/^Checkout sent us back to an empty cart.*$/, 'Το ταμείο οδήγησε πίσω σε άδειο καλάθι: το καλάθι χάθηκε (συνήθως λόγω caching στις σελίδες καλαθιού/ταμείου ή προβλήματος με τα cookies)'],
   [/^Checkout says there are no available payment methods$/, 'Το ταμείο λέει ότι δεν υπάρχουν διαθέσιμοι τρόποι πληρωμής'],
   [/^Checkout shows no payment method to choose$/, 'Το ταμείο δεν εμφανίζει κανέναν τρόπο πληρωμής'],
@@ -222,6 +244,7 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^Something on the page covers the (.+), so it could not be clicked \((.*)\)\..*$/, (_m, name, el) => `Κάτι στη σελίδα καλύπτει το ${label(name)} και δεν μπορεί να πατηθεί (${el}). Συνήθως είναι cookie banner ή pop-up που δεν έκλεισε.`],
   [/^The cart total is zero.*$/, 'Το σύνολο του καλαθιού είναι μηδέν, οπότε το ταμείο δεν ζητά πληρωμή. Ορίστε productUrl σε προϊόν με τιμή για να ελέγχονται οι τρόποι πληρωμής.'],
   [/^This product loads its options on demand.*$/, 'Το προϊόν φορτώνει τις επιλογές του δυναμικά, οπότε δεν φαίνεται ποιος συνδυασμός είναι διαθέσιμος. Ορίστε productUrl σε απλό προϊόν.'],
+  [/^The shop requires customers to log in before checkout.*$/, 'Το κατάστημα ζητά από τους πελάτες να συνδεθούν πριν από το ταμείο, οπότε ο έλεγχος ως επισκέπτης σταματά εδώ. Η φόρμα του ταμείου και οι τρόποι πληρωμής δεν ελέγχθηκαν: το JourneyGuard δεν συνδέεται ποτέ.'],
 ];
 
 const SPANISH_ERRORS: [RegExp, Replacement][] = [
@@ -240,6 +263,7 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^Clicked "add to cart" but the cart is still empty$/, 'Se pulsó «añadir al carrito», pero el carrito sigue vacío'],
   [/^No confirmation that the product was added to the cart$/, 'No apareció confirmación de que el producto se añadiera al carrito'],
   [/^The product options could not be selected.*$/, 'No se pudieron elegir las opciones del producto: el botón «añadir al carrito» siguió desactivado'],
+  [/^The checkout page is cut off where the checkout form belongs.*$/, 'La página del proceso de compra se corta donde debería estar el formulario: el servidor se detuvo antes de terminar la página (normalmente un plugin que cierra la página antes de tiempo o un error de PHP)'],
   [/^Checkout sent us back to an empty cart.*$/, 'El proceso de compra volvió a un carrito vacío: se perdió el carrito (normalmente por la caché de las páginas de carrito y pago o por las cookies)'],
   [/^Checkout says there are no available payment methods$/, 'El proceso de compra indica que no hay métodos de pago disponibles'],
   [/^Checkout shows no payment method to choose$/, 'El proceso de compra no muestra ningún método de pago'],
@@ -268,6 +292,7 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^Something on the page covers the (.+), so it could not be clicked \((.*)\)\..*$/, (_m, name, el) => `Algo en la página cubre ${name === 'add to cart button' ? 'el botón «añadir al carrito»' : name === 'submit button' ? 'el botón de envío del formulario' : `«${name}»`} y no se puede pulsar (${el}). Normalmente es un banner de cookies o una ventana emergente que no se cerró.`],
   [/^The cart total is zero.*$/, 'El total del carrito es cero, así que el proceso de compra no solicita el pago. Indica productUrl con un producto que tenga precio para comprobar los métodos de pago.'],
   [/^This product loads its options on demand.*$/, 'El producto carga sus opciones dinámicamente, así que no se puede saber qué combinación está disponible. Indica productUrl con un producto sencillo.'],
+  [/^The shop requires customers to log in before checkout.*$/, 'La tienda exige a los clientes iniciar sesión antes del proceso de compra, así que la comprobación como invitado se detiene aquí. El formulario del proceso de compra y los métodos de pago no se comprobaron: JourneyGuard nunca inicia sesión.'],
   [/^Could not list products \(\/products\.json returned HTTP (\d+)\)$/, 'No se pudo obtener la lista de productos (/products.json respondió HTTP $1)'],
   [/^Payment section not detected.*$/, 'No se detectó la sección de pago; compruébala manualmente'],
   [/^No product can be added to the cart directly.*$/, 'Ningún producto se puede añadir directamente al carrito (solo productos externos o agrupados). Indica productUrl con un producto que se compre aquí.'],

@@ -58,18 +58,17 @@ export function errorPageLabel(text: string, title = '', heading = '', html = ''
   return hit?.label;
 }
 
+export async function assertNoErrorPage(ctx: StepContext): Promise<void> {
+  const text = await pageText(ctx);
+  const title = await ctx.page.title().catch(() => '');
+  const heading = await ctx.page.locator('h1').first().innerText({ timeout: 1_000 }).catch(() => '');
+  const html = await Promise.race([ctx.page.content().catch(() => ''), new Promise<string>((r) => setTimeout(() => r(''), 3_000))]);
+  const label = errorPageLabel(text, title, heading, html);
+  if (label) throw new StepError(`Page shows an error: ${label}`);
+}
+
 export function noFatalErrors(): Step {
-  return {
-    name: 'No error page',
-    custom: async (ctx) => {
-      const text = await pageText(ctx);
-      const title = await ctx.page.title().catch(() => '');
-      const heading = await ctx.page.locator('h1').first().innerText({ timeout: 1_000 }).catch(() => '');
-      const html = await Promise.race([ctx.page.content().catch(() => ''), new Promise<string>((r) => setTimeout(() => r(''), 3_000))]);
-      const label = errorPageLabel(text, title, heading, html);
-      if (label) throw new StepError(`Page shows an error: ${label}`);
-    },
-  };
+  return { name: 'No error page', custom: assertNoErrorPage };
 }
 
 export function recordLoadTime(key: string): Step {

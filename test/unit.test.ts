@@ -10,7 +10,8 @@ import { detectFromHtml, findContactPath, hasContactForm, suggestJourneys } from
 import { errorPageLabel } from '../src/presets/common.js';
 import { localizeError } from '../src/i18n.js';
 import { label } from '../src/presets/options.js';
-import { transition } from '../src/alerts/index.js';
+import type { JourneyState } from '../src/store.js';
+import { fixedBy, guestPassedStages, inLanguage, loginNotice, loginStage, loginStop, outageStage, seenFixed, transition } from '../src/alerts/index.js';
 import { buildMessage } from '../src/alerts/message.js';
 import { diagnose } from '../src/diagnose.js';
 import { resolveSites } from '../src/resolve.js';
@@ -258,7 +259,53 @@ test('alerts follow delivered alerts, not just the last status', () => {
   assert.equal(transition(state('recovery'), failed), 'failure');
   assert.equal(transition(state('failure'), fakeRun({ status: 'warning' })), 'recovery', 'a slow but working page is a recovery');
   assert.equal(transition(state('failure'), fakeRun({ status: 'warning', inconclusive: true })), undefined, 'a CAPTCHA is not a recovery');
+  // A run that cannot reach the end still proves a recovery when it gets past the stage that was broken.
+  const stoppedAt = (website: 'passed' | 'not_tested', checkout: 'passed' | 'not_tested') =>
+    fakeRun({
+      status: 'warning',
+      inconclusive: true,
+      failedStage: undefined,
+      stages: [
+        { name: 'Website', status: website, durationMs: 1, steps: [] },
+        { name: 'Checkout', status: checkout, durationMs: 1, steps: [] },
+      ],
+    });
+  const brokenAt = (failedStage?: string) => ({ ...state('failure'), failedStage });
+  assert.equal(transition(brokenAt('Website'), stoppedAt('passed', 'not_tested')), 'recovery', 'the broken stage works again');
+  assert.equal(transition(brokenAt('Checkout'), stoppedAt('passed', 'not_tested')), undefined, 'the broken stage was not reached');
+  assert.equal(transition(brokenAt('Website'), stoppedAt('not_tested', 'not_tested')), undefined, 'a firewall in front of everything proves nothing');
+  assert.equal(transition(brokenAt(undefined), stoppedAt('passed', 'not_tested')), undefined, 'an old alarm without a stage is not guessed at');
+  assert.equal(transition({ ...state('recovery'), failedStage: 'Website' }, stoppedAt('passed', 'not_tested')), undefined);
   assert.equal(transition(state(undefined), fakeRun({ monitorError: 'browser crashed' })), undefined, 'monitor errors never alert');
+});
+
+test('an outage is over when the furthest stage that failed during it is seen working, not the last one', () => {
+  const names = ['Website', 'Products', 'Checkout', 'Payment'];
+  const run = (failedAt: string | undefined, reached: number, inconclusive = false) =>
+    fakeRun({
+      status: failedAt ? 'failed' : inconclusive ? 'warning' : 'passed',
+      inconclusive,
+      failedStage: failedAt,
+      stages: names.map((name, i) => ({ name, status: name === failedAt ? ('failed' as const) : i < reached ? ('passed' as const) : ('not_tested' as const), durationMs: 1, steps: [] })),
+    });
+  const alerted = (failedStage?: string) => ({ status: 'failed' as const, since: '', lastRunAt: '', lastRunId: '', alerted: 'failure' as const, failedStage });
+  assert.equal(outageStage(undefined, run('Payment', 3)), 'Payment');
+  assert.equal(outageStage(alerted('Payment'), run('Website', 0)), 'Payment', 'the site was down for one run: the payment is still unverified');
+  assert.equal(outageStage(alerted('Website'), run('Payment', 3)), 'Payment', 'a later fault replaces an earlier one');
+  assert.equal(outageStage(alerted('Payment'), run('Payment', 3)), 'Payment');
+  assert.equal(outageStage(alerted('Αγορά'), run('Website', 0)), 'Website', 'a stage this journey no longer has cannot be waited for');
+  assert.equal(outageStage(alerted(undefined), run('Website', 0)), undefined, 'an alert that is open without a remembered stage never gets one');
+  assert.equal(outageStage(alerted('Payment'), run(undefined, 2, true)), 'Payment', 'a run that did not fail changes nothing');
+  // Payment broken, site down once, then stopped at the checkout: the last run says nothing about the payment.
+  let state = alerted(outageStage(undefined, run('Payment', 3)));
+  state = alerted(outageStage(state, run('Website', 0)));
+  const stopped = run(undefined, 2, true);
+  assert.equal(transition(state, stopped), undefined, 'the payment was not checked again');
+  assert.equal(seenFixed(state, stopped), false);
+  assert.equal(transition(state, run(undefined, 4, true)), 'recovery', 'stopped after the payment: it was seen working');
+  assert.equal(transition(state, run(undefined, 4)), 'recovery');
+  assert.equal(seenFixed(alerted('Website'), stopped), true);
+  assert.equal(seenFixed(alerted('Payment'), run('Website', 0)), false);
 });
 
 test('diagnosis explains a WordPress critical error in both languages', () => {
@@ -380,4 +427,227 @@ test('firewall advice in every language points to the IP address or a secret hea
     assert.match(hint.detail, /IP/, lang);
     assert.match(hint.detail, /headers/, lang);
   }
+});
+
+test('a login-required checkout is explained in every language, and its reminder never asks to "let the monitor through"', () => {
+  const reason = 'The shop requires customers to log in before checkout, so the guest check stops here. The checkout form and the payment methods were not checked: JourneyGuard never logs in.';
+  assert.match(localizeError(reason, 'el'), /^Το κατάστημα ζητά από τους πελάτες να συνδεθούν/);
+  assert.match(localizeError(reason, 'es'), /^La tienda exige a los clientes iniciar sesión/);
+  const stages: RunResult['stages'] = [
+    { name: 'Add to cart', status: 'passed', durationMs: 10, steps: [] },
+    { name: 'Checkout', status: 'not_tested', durationMs: 10, steps: [], reason },
+  ];
+  const titles = new Set<string>();
+  for (const lang of ['en', 'el', 'es'] as const) {
+    const run = fakeRun({ status: 'warning', inconclusive: true, failedStage: undefined, evidence: undefined, stages });
+    run.hints = diagnose(run, lang);
+    assert.deepEqual(run.hints.map((h) => h.id), ['login-required'], lang);
+    assert.equal(run.hints[0]!.severity, 'info');
+    assert.match(run.hints[0]!.detail, /WooCommerce ›/, lang);
+    const msg = buildMessage(run, 'untested', lang);
+    titles.add(msg.title);
+    assert.match(msg.title, /^ℹ️ Shop: /, lang);
+    assert.doesNotMatch(msg.text, /Let the monitor through|Επιτρέψτε στον έλεγχο να περάσει|Deja pasar la comprobación/, lang);
+    // R8: it says what was checked and what cannot be, never outright that nothing is broken, and it
+    // tells a shop that does not require login to look at its checkout page.
+    assert.doesNotMatch(msg.text, /Nothing is broken|Δεν υπάρχει βλάβη|No hay ninguna avería/, lang);
+    assert.match(msg.text, { en: /Checked on every run: the website, the products and the cart\. Not checked: the checkout form and the payment methods/, el: /Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και το καλάθι\. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής/, es: /Se comprueban en cada ejecución: la web, los productos y el carrito\. No se comprueban: el formulario del proceso de compra y los métodos de pago/ }[lang], lang);
+    assert.match(msg.text, { en: /If your shop does not require a login before checkout, open the checkout page in a private window/, el: /Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, ανοίξτε τη σελίδα του ταμείου σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την:/, es: /Si tu tienda no exige iniciar sesión antes del proceso de compra, abre la página del proceso de compra/ }[lang], lang);
+    assert.match(msg.text, /JourneyGuard/, lang);
+    // In Spanish "pago" is the Payment stage: the checkout is "proceso de compra" everywhere.
+    const shown = [run.hints[0]!.title, run.hints[0]!.detail, msg.title, msg.text, localizeError(reason, lang)].join(' ');
+    if (lang === 'es') {
+      assert.doesNotMatch(shown, /antes de pagar|en el pago|formulario de pago|sesión del pago|^El pago es/m);
+      assert.match(run.hints[0]!.title, /proceso de compra/);
+      assert.match(msg.title, /proceso de compra/);
+    }
+    // The hint names the two settings that together close the checkout to guests.
+    assert.match(run.hints[0]!.detail, { en: /accounts cannot be created at checkout/, el: /δεν δημιουργείται λογαριασμός στο ταμείο/, es: /no se pueden crear cuentas durante el proceso de compra/ }[lang], lang);
+  }
+  assert.equal(titles.size, 3, 'each language has its own wording');
+  // Any other "not tested" keeps the general wording.
+  const other = fakeRun({ status: 'warning', inconclusive: true, failedStage: undefined, evidence: undefined, stages: [{ name: 'Form', status: 'not_tested', durationMs: 1, steps: [], reason: 'The form has a CAPTCHA, so no robot can submit it.' }] });
+  other.hints = diagnose(other, 'en');
+  assert.match(buildMessage(other, 'untested', 'en').title, /could not be tested for a while/);
+});
+
+// The rule table of src/alerts/index.ts, one decision at a time. The sequences are in test/e2e.test.ts.
+const TABLE_STAGES = ['Website', 'Cart', 'Checkout', 'Payment'];
+type Shape = 'pass' | 'login' | `fail:${string}` | `blocked:${string}`;
+function shaped(shape: Shape): RunResult {
+  const [what, at] = shape === 'login' ? ['login', 'Checkout'] : shape.split(':');
+  const stop = at ? TABLE_STAGES.indexOf(at) : TABLE_STAGES.length;
+  const r = fakeRun({
+    status: what === 'fail' ? 'failed' : what === 'pass' ? 'passed' : 'warning',
+    inconclusive: what === 'login' || what === 'blocked',
+    failedStage: what === 'fail' ? at : undefined,
+    stages: TABLE_STAGES.map((name, i) => ({ name, status: i < stop ? ('passed' as const) : i === stop && what === 'fail' ? ('failed' as const) : ('not_tested' as const), durationMs: 1, steps: [] })),
+  });
+  r.info = what === 'login' ? { loginRequired: true } : {};
+  return r;
+}
+const journeyState = (over: Partial<JourneyState> = {}): JourneyState => ({ status: 'warning', since: '', lastRunAt: '', lastRunId: '', guestPassed: TABLE_STAGES, ...over });
+const openAlert = (failedStage: string | undefined, over: Partial<JourneyState> = {}) => journeyState({ alerted: 'failure', failedStage, ...over });
+
+test('rule table: a failure opens an alert once, and only what was seen fixed closes it', () => {
+  // R1, R2
+  assert.equal(transition(journeyState(), shaped('fail:Checkout')), 'failure');
+  assert.equal(transition(openAlert('Checkout'), shaped('fail:Checkout')), undefined);
+  assert.equal(transition(openAlert('Checkout'), shaped('fail:Cart')), undefined, 'no second alert for another stage while one is open');
+  assert.equal(transition(openAlert('Checkout', { loginStage: 'Checkout' }), shaped('fail:Website')), undefined);
+  // R3, R4
+  assert.equal(transition(openAlert('Checkout'), shaped('pass')), 'recovery');
+  assert.equal(transition(openAlert('Cart'), shaped('blocked:Checkout')), 'recovery', 'the stage to see fixed passed');
+  assert.equal(transition(openAlert('Cart'), shaped('login')), 'recovery');
+  // R7
+  assert.equal(transition(openAlert('Checkout'), shaped('blocked:Checkout')), undefined);
+  assert.equal(transition(openAlert('Payment'), shaped('blocked:Website')), undefined);
+  assert.equal(transition(openAlert(undefined), shaped('blocked:Payment')), undefined, 'an alert without a stage is not guessed at');
+  // R5: only at the login, only for a login shop
+  assert.equal(transition(openAlert('Checkout', { loginStage: 'Checkout' }), shaped('login')), 'recovery');
+  assert.equal(transition(openAlert(undefined, { loginStage: 'Checkout' }), shaped('login')), 'recovery');
+  assert.equal(transition(openAlert('Checkout', { loginStage: 'Checkout' }), shaped('blocked:Checkout')), undefined, 'a firewall at the checkout is not the login');
+  assert.equal(transition(openAlert('Checkout'), shaped('login')), undefined, 'not a login shop: that is the notice');
+  // A stage with a warning ran and did not fail: it counts as passed in R3, R4 and R5.
+  const slow = (shape: Shape): RunResult => {
+    const r = shaped(shape);
+    r.stages[1]!.status = 'warning';
+    if (r.status === 'passed') r.status = 'warning';
+    return r;
+  };
+  assert.equal(fixedBy(openAlert('Checkout'), slow('pass')), 'run');
+  assert.equal(transition(openAlert('Checkout'), slow('pass')), 'recovery', 'a full run with a warning closes the alert');
+  assert.equal(fixedBy(openAlert('Cart'), slow('blocked:Checkout')), 'stage');
+  assert.equal(transition(openAlert('Cart'), slow('blocked:Checkout')), 'recovery');
+  assert.equal(fixedBy(openAlert('Checkout', { loginStage: 'Checkout' }), slow('login')), 'login');
+  assert.equal(transition(openAlert('Checkout', { loginStage: 'Checkout' }), slow('login')), 'recovery', 'a slow stage before the login works');
+  // R5 also holds where no guest was ever seen to get through the checkout: the login is all there is to see.
+  assert.equal(fixedBy(openAlert('Checkout', { guestPassed: ['Website', 'Cart'] }), shaped('login')), 'login');
+  assert.equal(loginStage(openAlert('Checkout', { guestPassed: ['Website', 'Cart'] }), shaped('login')), 'Checkout');
+  assert.equal(transition(journeyState({ loginStage: 'Checkout' }), shaped('login')), undefined, 'nothing open, nothing to close');
+});
+
+test('rule table: the login notice is for a checkout a guest got through, once, and closes what it hides', () => {
+  assert.equal(loginStop(shaped('login')), 'Checkout');
+  assert.equal(loginStop(shaped('blocked:Checkout')), undefined);
+  assert.equal(loginStop(shaped('pass')), undefined);
+  // R6
+  assert.equal(loginNotice(journeyState(), shaped('login')), 'plain');
+  assert.equal(loginNotice(openAlert('Checkout'), shaped('login')), 'closes');
+  assert.equal(loginNotice(openAlert('Payment'), shaped('login')), 'closes');
+  assert.equal(loginNotice(openAlert('Cart'), shaped('login')), 'plain', 'that alert gets its "working again" in the same run');
+  assert.equal(loginNotice(journeyState({ loginStage: 'Checkout' }), shaped('login')), undefined, 'told once');
+  assert.equal(loginNotice(undefined, shaped('login')), undefined, 'login required since the first run');
+  assert.equal(loginNotice(journeyState({ guestPassed: ['Website', 'Cart'] }), shaped('login')), undefined, 'no guest was seen to get through the checkout');
+  assert.equal(loginNotice(openAlert('Checkout', { guestPassed: ['Website', 'Cart'] }), shaped('login')), undefined, 'a checkout that only ever failed is no proof');
+  assert.equal(loginNotice(journeyState(), shaped('blocked:Checkout')), undefined, 'any other "not tested" is not a login');
+  assert.equal(loginNotice(journeyState(), shaped('pass')), undefined);
+  // The mark: set without a word when no guest was seen to get through the checkout, kept until one does.
+  assert.equal(loginStage(undefined, shaped('login')), 'Checkout');
+  assert.equal(loginStage(journeyState(), shaped('login')), undefined, 'a checkout a guest got through waits for the notice');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('login')), 'Checkout');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('fail:Cart')), 'Checkout');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('blocked:Website')), 'Checkout');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('fail:Checkout')), 'Checkout', 'the login page failed: still a login shop');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('fail:Payment')), undefined, 'a guest got through the checkout');
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), shaped('pass')), undefined);
+  const warned = shaped('fail:Payment');
+  warned.stages[2]!.status = 'warning';
+  assert.equal(loginStage(journeyState({ loginStage: 'Checkout' }), warned), undefined, 'a slow checkout a guest got through clears it too');
+  // Stages a guest got through: those of this run, and for what failed or was not reached, what was seen before.
+  assert.deepEqual(guestPassedStages(undefined, shaped('pass')), TABLE_STAGES);
+  assert.deepEqual(guestPassedStages(undefined, shaped('login')), ['Website', 'Cart']);
+  assert.deepEqual(guestPassedStages(journeyState(), shaped('login')), TABLE_STAGES);
+  assert.deepEqual(guestPassedStages(journeyState(), shaped('fail:Website')), TABLE_STAGES);
+  assert.deepEqual(guestPassedStages(undefined, shaped('fail:Checkout')), ['Website', 'Cart'], 'a stage that failed is no proof that a guest can buy');
+  assert.deepEqual(guestPassedStages(undefined, warned), ['Website', 'Cart', 'Checkout'], 'a stage with a warning is');
+});
+
+test('rule table: state written by 0.1.1 has no new fields and gets sensible defaults', () => {
+  const old = (status: 'passed' | 'failed' | 'warning', alerted?: 'failure' | 'recovery'): JourneyState => ({ status, since: '', lastRunAt: '', lastRunId: '', alerted });
+  assert.equal(loginNotice(old('passed', 'recovery'), shaped('login')), 'plain', 'a journey that passed had its checkout tested');
+  assert.equal(loginNotice(old('failed', 'failure'), shaped('login')), undefined, 'which stage failed is not known: no notice');
+  assert.equal(loginStage(old('failed', 'failure'), shaped('login')), 'Checkout');
+  assert.equal(transition(old('failed', 'failure'), shaped('login')), 'recovery', 'no guest was seen to buy: the login is the healthy result');
+  assert.equal(transition({ ...old('warning', 'failure'), loginStage: 'Checkout' }, shaped('login')), 'recovery');
+  assert.equal(transition(old('failed', 'failure'), shaped('pass')), 'recovery');
+  assert.equal(transition(old('failed', 'failure'), shaped('fail:Cart')), undefined);
+  assert.equal(transition(old('passed'), shaped('fail:Cart')), 'failure');
+  assert.deepEqual(guestPassedStages(old('passed'), shaped('blocked:Cart')), TABLE_STAGES);
+  // A last run with a warning and no "not tested since" was a full run: every stage was tested.
+  assert.equal(loginNotice(old('warning'), shaped('login')), 'plain');
+  assert.equal(loginNotice({ ...old('warning'), untestedSince: '2026-03-01T08:00:00Z' }, shaped('login')), undefined);
+  // An alert that is open without a remembered stage never gets one: a later failure is not the fault that was alerted.
+  assert.equal(outageStage(old('failed', 'failure'), shaped('fail:Cart')), undefined);
+  assert.equal(outageStage(old('passed'), shaped('fail:Cart')), 'Cart');
+});
+
+test('rule table: stage names stored in another report language are dropped, not compared', () => {
+  const stored = openAlert('Ταμείο', { lang: 'el', loginStage: 'Ταμείο', loginReminded: true, guestPassed: ['Ιστοσελίδα'] });
+  assert.equal(inLanguage(stored, 'el'), stored);
+  const now = inLanguage(stored, 'en')!;
+  assert.deepEqual([now.failedStage, now.loginStage, now.guestPassed, now.alerted, now.loginReminded], [undefined, undefined, [], 'failure', true]);
+  const unknown = journeyState({ loginStage: 'Checkout' });
+  assert.equal(inLanguage(unknown, 'es'), unknown, 'state without a language is taken as it is');
+  assert.equal(inLanguage(undefined, 'en'), undefined);
+});
+
+test('the closing message of a login shop says what was seen, in English, Greek and Spanish', () => {
+  const run = shaped('login');
+  const says = {
+    en: [/^✅ Shop: «.+»: the checkout page loads again and asks customers to log in$/, /JourneyGuard cannot test beyond the login\./, /working again|is back|as before/],
+    el: [/^✅ Shop: Διαδρομή «.+»: η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν$/, /Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση\./, /λειτουργεί ξανά|επανήλθε|όπως πριν/],
+    es: [/^✅ Shop: «.+»: la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión$/, /JourneyGuard no puede comprobar más allá del inicio de sesión\./, /vuelve a funcionar|ha vuelto|como antes/],
+  };
+  for (const lang of ['en', 'el', 'es'] as const) {
+    const msg = buildMessage(run, 'recovery', lang, { loginBack: true, downForMs: 3_600_000 });
+    const [title, detail, generic] = says[lang];
+    assert.equal(msg.kind, 'recovery', 'it closes the alert, as "working again" does');
+    assert.match(msg.title, title!, lang);
+    for (const body of [msg.text, msg.telegramHtml, msg.emailHtml]) {
+      assert.match(body, detail!, lang);
+      assert.doesNotMatch(body, generic!, lang);
+    }
+    assert.match(buildMessage(run, 'recovery', lang).title, generic!, lang);
+    assert.doesNotMatch(buildMessage(run, 'recovery', lang).text, detail!, lang);
+  }
+});
+
+test('the notice that a checkout now asks for a login reads the same in English, Greek and Spanish', () => {
+  const run = fakeRun({ status: 'warning', inconclusive: true, failedStage: undefined, evidence: undefined });
+  // What was seen comes first, then the two readings side by side: the owner's own change, or a broken page.
+  const says = {
+    en: /^The checkout page now shows a guest a login requirement in place of the checkout form\..* Either you switched guest checkout off yourself: then nothing is wrong, .* Or you did not: then the checkout page may be broken, so open it in a private window and look at it now\.$/,
+    el: /^Η σελίδα του ταμείου δείχνει τώρα στον επισκέπτη απαίτηση σύνδεσης στη θέση της φόρμας του ταμείου\..* Είτε απενεργοποιήσατε εσείς την αγορά ως επισκέπτης: τότε δεν υπάρχει πρόβλημα, .* Είτε δεν την απενεργοποιήσατε: τότε η σελίδα του ταμείου μπορεί να έχει βλάβη, .* ελέγξτε την τώρα\.$/,
+    es: /^La página del proceso de compra pide ahora a un invitado que inicie sesión en lugar de mostrarle el formulario\..* O has desactivado tú la compra como invitado: entonces no pasa nada, .* O no la has desactivado: entonces puede que la página del proceso de compra esté averiada, así que ábrela en una ventana privada y revísala ahora\.$/,
+  };
+  const titles = new Set<string>();
+  for (const lang of ['en', 'el', 'es'] as const) {
+    const msg = buildMessage(run, 'login-started', lang);
+    titles.add(msg.title);
+    assert.equal(msg.kind, 'login-started');
+    assert.match(msg.title, /^⚠️ /, lang);
+    assert.match(msg.text.split('\n\n')[1]!, says[lang], lang);
+    assert.match(msg.text, /JourneyGuard/, lang);
+    assert.ok(msg.telegramHtml.includes(msg.title.replace(/&/g, '&amp;')) && msg.emailHtml.length > 0, lang);
+    assert.doesNotMatch(msg.text, /Nothing is broken|Δεν υπάρχει βλάβη\.|No hay ninguna avería/, lang);
+    // The journey's own name aside, nothing is left in English.
+    if (lang !== 'en') assert.doesNotMatch(msg.text.split('\n\n')[1]!, /checkout|log in|guest/i, lang);
+    if (lang === 'es') assert.doesNotMatch(msg.text, /antes de pagar|en el pago|formulario de pago/);
+  }
+  assert.equal(titles.size, 3);
+  // True whether the last checkout test passed or failed: no claim that a guest could reach the form.
+  assert.doesNotMatch(buildMessage(run, 'login-started', 'en').text, /Until the last check|could reach/);
+  // When the notice closes an open alert it says that no "working again" follows; otherwise it does not.
+  const closing = { en: /can no longer be confirmed as fixed.*No "working again" message will follow/s, el: /δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε.*Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά»/s, es: /ya no se puede confirmar como resuelto.*No habrá un mensaje de «vuelve a funcionar»/s };
+  for (const lang of ['en', 'el', 'es'] as const) {
+    const msg = buildMessage(run, 'login-started', lang, { closesAlert: true });
+    assert.match(msg.text, closing[lang], lang);
+    assert.match(msg.text.split('\n\n')[1]!, says[lang], lang);
+    assert.ok(msg.telegramHtml.length > 0 && msg.emailHtml.includes('<br>'), lang);
+    assert.doesNotMatch(buildMessage(run, 'login-started', lang).text, closing[lang], lang);
+  }
+  const cutOff = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often a plugin that ends the page early, or a PHP error)';
+  assert.match(localizeError(cutOff, 'el'), /^Η σελίδα του ταμείου κόβεται/);
+  assert.match(localizeError(cutOff, 'es'), /^La página del proceso de compra se corta/);
 });
