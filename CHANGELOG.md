@@ -4,14 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Checks without a server, proof that the contact form's email arrives, and fewer false alarms. Upgrading from 0.1.1 needs no changes to your `journeyguard.yml`. With Docker Compose, change the `image:` line in your `docker-compose.yml` to `ghcr.io/nxdpro/journeyguard:0.2`: the `0.1` line does not move to 0.2 by itself.
+
 ### Added
 - **GitHub Action**: check a shop on a schedule from a GitHub repository, with a few lines of workflow and no server. The step fails when a journey breaks or the site does not answer, the HTML report is attached to the run, and a result table appears on the run page in English, Greek or Spanish. A check that a firewall or a CAPTCHA kept out is reported as *not tested*, never as working. See the [GitHub Action guide](https://github.com/nxdpro/journeyguard/blob/main/docs/github-action.md) ([#9](https://github.com/nxdpro/journeyguard/issues/9)).
+- **Inbox verification for contact forms (beta)**: with an `inbox` block JourneyGuard looks in a mailbox (IMAP) for its own test message after sending the form. A message that never arrives is a failure, one that lands in spam is a warning, and a mailbox that cannot be read is *not tested*. Only the test message is ever deleted, and the password can only come from a variable. Tested with Dovecot and GreenMail servers, not yet with Gmail; Microsoft 365 and Outlook.com mailboxes cannot be used. See [Presets](https://github.com/nxdpro/journeyguard/blob/main/docs/presets.md#checking-that-the-message-really-arrives-inbox) ([#4](https://github.com/nxdpro/journeyguard/issues/4)).
 
 ### Changed
 - `check --json` and `run --json` print exactly one JSON document on standard output; the "report written" note now goes to standard error.
 - `check --json` answers with a document when the address cannot be opened (`unreachable`) or is not a web address (`invalid`), so a program can tell an outage from a mistake.
 - **What you are sent, and when** is now one short table ([Alerts](https://github.com/nxdpro/journeyguard/blob/main/docs/alerts.md#what-you-are-sent-and-when)): every failure alert is closed by exactly one message, and "working again" is sent only when the stage that failed was seen working. State files from 0.1.1 keep working.
 - A checkout that a guest could use and that now asks for a login is reported at once: either you changed the setting, or the page is broken. Webhooks receive it as the new event `login-started`.
+- The [firewall guide](https://github.com/nxdpro/journeyguard/blob/main/docs/firewalls.md) now uses a separate secret header for each site, instead of a secret value in `X-JourneyGuard`.
+- Updated dependencies: nodemailer 10.6.1 and Playwright 1.65.1.
 
 ### Fixed
 - WooCommerce shops that require customers to log in before checkout were reported as broken. The checkout is now *not tested*, with a hint that says why, and the website, products and cart are still checked on every run. A checkout page that is cut off, emptied or shows an error is still a failure.
@@ -64,6 +71,7 @@ First public release.
 - Watchdog for frozen pages and frames and a deadline per step; the scheduler survives errors and storage failures; `run` and `check` exit with 1 when a journey fails and 2 when nothing could be checked.
 - The dashboard refuses to run on a public address without a strong password; "run now" is protected against cross-site requests; strict Content Security Policy. Extra headers are only sent to the monitored site.
 
-[Unreleased]: https://github.com/nxdpro/journeyguard/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/nxdpro/journeyguard/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/nxdpro/journeyguard/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/nxdpro/journeyguard/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nxdpro/journeyguard/releases/tag/v0.1.0

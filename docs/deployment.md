@@ -33,7 +33,7 @@ Custom headers you set for a site (for example a firewall allow-list token) are 
 
 Monitor the monitor: point Uptime Kuma or any uptime checker at `/healthz` (no password needed). It answers `200 {"ok":true}` while checks are running, and `503 {"ok":false}` when JourneyGuard itself cannot check (for example the browser no longer starts). JourneyGuard also sends one "cannot run checks" alert in that case, and another when checks resume.
 
-Upgrade with `docker compose pull && docker compose up -d`: the Compose file follows the 0.1 line, which receives bug fixes. To move to a new version (0.2), read its release notes, then change the `image:` line in `docker-compose.yml`.
+Upgrade with `docker compose pull && docker compose up -d`: the Compose file follows the 0.2 line, which receives bug fixes. To move to a new version (0.3), read its release notes, then change the `image:` line in `docker-compose.yml`. If your file still says `0.1`, change it to `0.2`; `journeyguard.yml` needs no changes.
 
 ## One-off checks and reports
 

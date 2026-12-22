@@ -58,8 +58,6 @@ In JourneyGuard's repository the version in `package.json` changes in the commit
 
 Pin a release tag, or the commit that a release tag points to. Then the action's files and the image belong together.
 
-Before the first release that contains the action (0.2.0) is published, no release tag has the action and no image was built together with it. Until then it can only be used at a branch or a commit, and it runs either the image you name with the `image` input or the newest published one (`latest`; a commit asks for 0.1.1 by its number, which is the same image). That older image reports a site that does not answer at all as `not-tested`, not as `failed`.
-
 To be told when a check fails, make sure GitHub may notify you. This is a setting of your GitHub account, not of the repository: click your picture at the top right, then **Settings → Notifications → Actions**, with email or web switched on. "Only notify for failed workflows" keeps it quiet while everything works. GitHub notifies the person who created the workflow file, or who last changed its `cron` line.
 
 ## With a configuration file
@@ -208,6 +206,7 @@ The limits are GitHub's: a cache that no run has used for 7 days is deleted, so 
 ## What to expect
 
 - **Scheduled runs can be late, and can be skipped.** GitHub starts scheduled workflows when it has room. A delay of several minutes is normal, at busy times (the start of every hour) it can be much longer, and under heavy load a run can be dropped. Choose a minute that is not `:00`. If you need to know within minutes that checkout is down, use the [always-on setup](deployment.md).
+- **In a public repository other people can see the results.** The run, its log, the result table and the attached report, with screenshots of your pages and the text the test typed into your form, are visible to others. Use a private repository if that matters.
 - **Schedules stop after 60 days without activity.** In a public repository GitHub switches a scheduled workflow off when nothing has happened in the repository for 60 days. Any commit starts the count again, and the workflow can be switched back on in the **Actions** tab. The times in `cron` are in UTC, and the schedule in the default branch is the one that counts.
 - **Private repositories use paid minutes.** Runs in a public repository are free. In a private one they come out of the minutes included in your plan, and are charged beyond that. GitHub counts every started minute, and a check of one shop takes a few of them (most of the time goes to downloading the image), so once a day stays far inside the free allowance and every five minutes does not.
 - **Each run is independent.** There is no dashboard and no history beyond the reports attached to the runs. See [Remembering the last result](#remembering-the-last-result).

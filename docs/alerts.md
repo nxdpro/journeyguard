@@ -7,7 +7,7 @@ JourneyGuard sends an alert when a journey **breaks** (passing → failing) and 
 - When the monitor itself fails (the browser crashed, the server ran out of memory) no outage alert is sent; the dashboard shows a *Monitor* warning. After 3 checks in a row cannot run, you get a single "JourneyGuard cannot run checks" alert, and a "checking again" alert once it works. This needs the long-running `journeyguard start` (Docker, systemd); with cron, watch the exit code instead (2 = could not check).
 - A journey that stays *not tested* (a firewall, CAPTCHA or banner stops every check) never alerts on each run, but after a day (or three intervals, whichever is longer) you get one "could not be tested for a while" reminder with the reason, once for each such stretch of checks. A shop that requires login before checkout is told once that its checks stop at the login (see [below](#shops-that-require-login-before-checkout)); if a firewall or CAPTCHA later stops its checks before they reach the login, that is a stretch of its own and gets this reminder too. So a journey never stays *not tested* for longer than that without you having been told. The reminder never closes or changes a failure alert.
 - Which message is sent when is one short table: see [What you are sent, and when](#what-you-are-sent-and-when).
-- Every alert goes to every channel listed; alerts per site are planned for v0.2. An optional `name:` labels a channel in logs and in `test-alerts`.
+- Every alert goes to every channel listed; alerts per site are planned for v0.3. An optional `name:` labels a channel in logs and in `test-alerts`.
 - `journeyguard run --no-alerts` ignores the `alerts` section completely, so CI runs do not need the alert secrets.
 
 Test every configured channel with:

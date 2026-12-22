@@ -21,9 +21,9 @@ JourneyGuard walks through your shop and forms like a real customer and tells yo
 [![License: MIT](https://img.shields.io/badge/license-MIT-1f5eff)](LICENSE)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fnxdpro%2Fjourneyguard-1f5eff?logo=docker&logoColor=white)](https://github.com/nxdpro/journeyguard/pkgs/container/journeyguard)
 
-<sub>Free · Open source (MIT) · Runs on your own server</sub>
+<sub>Free · Open source (MIT) · Runs on your own server, or on GitHub without one</sub>
 
-[Check your site](#check-your-site-in-one-minute) · [Quick start](#quick-start) · [Documentation](#documentation) · [FAQ](#faq) · [Ελληνικά](README.el.md)
+[Check your site](#check-your-site-in-one-minute) · [Quick start](#quick-start) · [Without a server](#no-server-let-github-run-it) · [Documentation](#documentation) · [FAQ](#faq) · [Ελληνικά](README.el.md)
 
 </div>
 
@@ -51,7 +51,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/out" \
 Only check sites you own or are allowed to test.
 
 > [!NOTE]
-> **Early release (v0.1.1).** 65 automated tests, including 14 simulated breakages and false-alarm traps on the bundled demo shop, plus checks on our own production sites. False alarms are the bugs we care about most: please [report them](https://github.com/nxdpro/journeyguard/issues/new/choose).
+> **Early release (v0.2.0).** More than 200 automated tests, including 15 simulated breakages and false-alarm traps on the bundled demo shop, runs against a real WooCommerce 11.3 test shop (block and classic checkout, Greek, cookie banners, page cache), and checks on our own production sites. False alarms are the bugs we care about most: please [report them](https://github.com/nxdpro/journeyguard/issues/new/choose).
 
 ## Why uptime is not enough
 
@@ -65,12 +65,13 @@ Most outages that cost small businesses money are not "the server is down".
 | A caching rule **empties the cart** on the way to checkout | – | ✅ |
 | Expired gateway keys remove the **card payment**; only cash on delivery is left | – | ✅¹ |
 | The **contact form** says "error sending your message" | – | ✅ |
+| The form says "sent", but **the email never arrives** | – | ✅² |
 | Screenshot and likely cause at the moment of failure | – | ✅ |
 | Checks checkout without placing a real order | – | ✅ |
 
-<sub>¹ When you name the methods that must stay on offer with `expectPayments`.</sub>
+<sub>¹ When you name the methods that must stay on offer with `expectPayments`. ² When you give JourneyGuard a mailbox to look in ([`inbox`](docs/presets.md#checking-that-the-message-really-arrives-inbox), beta).</sub>
 
-In rows two to six, an uptime monitor that watches the homepage still sees `200 OK`. JourneyGuard opens a real browser and goes through the journey step by step. Unlike Checkly, Datadog Synthetics or your own Playwright tests, there is no test code to write or maintain: presets find a buyable product through the WooCommerce Store API or Shopify's `products.json`, so little breaks when the theme changes. It complements an uptime monitor such as [Uptime Kuma](https://github.com/louislam/uptime-kuma): point the uptime monitor at JourneyGuard's `/healthz` to watch JourneyGuard too.
+In rows two to seven, an uptime monitor that watches the homepage still sees `200 OK`. JourneyGuard opens a real browser and goes through the journey step by step. Unlike Checkly, Datadog Synthetics or your own Playwright tests, there is no test code to write or maintain: presets find a buyable product through the WooCommerce Store API or Shopify's `products.json`, so little breaks when the theme changes. It complements an uptime monitor such as [Uptime Kuma](https://github.com/louislam/uptime-kuma): point the uptime monitor at JourneyGuard's `/healthz` to watch JourneyGuard too.
 
 ## See it in action
 
@@ -78,7 +79,7 @@ In rows two to six, an uptime monitor that watches the homepage still sees `200 
 docker run --rm -p 8080:8080 ghcr.io/nxdpro/journeyguard demo --host 0.0.0.0
 ```
 
-It starts a small demo shop, Aegean Coffee Co., checks it while it is healthy, breaks its checkout, and serves the dashboard on http://localhost:8080: steps, history and evidence for each journey, with a **Run now** button. Add `--break` with `add-to-cart`, `payment`, `cart-session`, `contact`, `down` or `flaky-checkout` to try other failures. The seven false-alarm traps (`firewall`, `cookie-banner`, `free-order`, `redirect-to-cart`, `contact-spam`, `contact-invalid`, `contact-robot`) show that those cases raise no alarm. The image is about 900 MB.
+It starts a small demo shop, Aegean Coffee Co., checks it while it is healthy, breaks its checkout, and serves the dashboard on http://localhost:8080: steps, history and evidence for each journey, with a **Run now** button. Add `--break` with `add-to-cart`, `payment`, `cart-session`, `contact`, `down` or `flaky-checkout` to try other failures. The eight false-alarm traps (`firewall`, `cookie-banner`, `login-required`, `free-order`, `redirect-to-cart`, `contact-spam`, `contact-invalid`, `contact-robot`) show that those cases raise no alarm. The image is about 900 MB.
 
 <p align="center">
   <picture>
@@ -178,14 +179,35 @@ Then `journeyguard init`, `journeyguard run` and `journeyguard start`.
 
 Reverse proxy, systemd, cron, backups and troubleshooting: [docs/deployment.md](docs/deployment.md). To [run the same journeys in CI after every deploy](docs/deployment.md#ci-smoke-test-every-deploy), set `submit: false` on contact forms there, or every deploy sends a real message.
 
+## No server? Let GitHub run it
+
+With a GitHub account, a few lines in `.github/workflows/journeyguard.yml` check your shop every day:
+
+```yaml
+name: Shop check
+on:
+  schedule:
+    - cron: '17 5 * * *'   # every day at 05:17 UTC
+  workflow_dispatch:        # adds a "Run workflow" button
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: nxdpro/journeyguard@v0.2.0
+        with:
+          url: https://your-shop.com
+```
+
+When a journey breaks or the site does not answer, the run fails and GitHub notifies you. The HTML report is attached to the run, unless the site did not answer at all. If a firewall or a CAPTCHA stops the check, the result is *not tested* and the run stays green, with a warning. It suits one or a few sites checked a few times a day; for checks every few minutes, a dashboard, and an alert only when something changes, use a server. In a public repository other people can see the results and the report, so prefer a private one. Every option and what to expect: [docs/github-action.md](docs/github-action.md).
+
 ## What it checks
 
 | Preset | What it checks |
 |---|---|
 | `website` | Homepage loads without an error page, scripts and styles load, the pages you list in `pages` open, SSL certificate is not about to expire |
-| `woocommerce` | In-stock product → add to cart → cart keeps it → checkout opens → payment methods are offered, optionally the ones you name (order **not** placed) |
+| `woocommerce` | In-stock product → add to cart → cart keeps it → checkout opens → payment methods are offered, optionally the ones you name (order **not** placed). A shop that requires login before checkout is checked up to the login |
 | `shopify`&nbsp;(beta) | Store is public → product → add to cart → checkout opens → payment section loads (order **not** placed) |
-| `contact-form` | Fills in the form like a visitor, sends it once a day and waits for the site's confirmation. Contact Form 7, WPForms, Gravity Forms, Elementor Forms, Fluent Forms, Ninja Forms, Divi and generic forms. `submit: false` checks it without sending |
+| `contact-form` | Fills in the form like a visitor, sends it once a day and waits for the site's confirmation. Contact Form 7, WPForms, Gravity Forms, Elementor Forms, Fluent Forms, Ninja Forms, Divi and generic forms. With an `inbox` (beta) it also checks that the message arrives. `submit: false` checks it without sending |
 
 Presets find products, cart, checkout and form fields on their own, so most sites need no selectors. They close cookie banners like a visitor, always choosing "necessary only", and report CAPTCHAs, recognised firewalls and anti-spam answers as *not tested* with a hint, never as outages.
 
@@ -229,11 +251,11 @@ Every option: [docs/presets.md](docs/presets.md). Settings, steps and selectors:
 
 ## When something breaks
 
-- **An alert** on Telegram, Discord, Slack, email or any webhook, only when a journey breaks and when it recovers (with the downtime). Telegram, Discord and email include the screenshot. An alert no channel accepted is sent again on the next run.
+- **An alert** on Telegram, Discord, Slack, email or any webhook, only when a journey breaks and when it recovers (with the downtime), and once if a WooCommerce checkout that guests could use starts asking for a login. Telegram, Discord and email include the screenshot. An alert no channel accepted is sent again on the next run.
 - **The exact step** that failed, the steps never reached, and **evidence**: screenshot, page URL and HTTP status, browser console errors, failed network requests.
 - **A likely cause** in plain English, Greek or Spanish, e.g. *"Customers lose their cart at checkout: cart and checkout pages are probably being cached."*
 - **A self-contained HTML report** for a client (`--report report.html`), with your brand.
-- **It watches itself**: one alert if JourneyGuard cannot run its checks (and `/healthz` answers 503), and one alert if a firewall or CAPTCHA keeps a journey *not tested* for a day (three intervals for journeys that run less often).
+- **It watches itself**: one alert if JourneyGuard cannot run its checks (and `/healthz` answers 503), and one alert if a firewall, a CAPTCHA or a login before checkout keeps a journey *not tested* for a day (three intervals for journeys that run less often).
 
 Channels, timing and the webhook payload: [docs/alerts.md](docs/alerts.md). On a phone, the email alert and the dashboard look like this:
 
@@ -255,7 +277,8 @@ Channels, timing and the webhook payload: [docs/alerts.md](docs/alerts.md). On a
 
 ## Known limitations
 
-- **Email delivery is not verified yet.** The contact-form check confirms that the site says "sent". Inbox checks (IMAP) are planned for v0.2.
+- **Email delivery is checked only when you give JourneyGuard a mailbox** ([`inbox`](docs/presets.md#checking-that-the-message-really-arrives-inbox), beta). Without one, the contact-form check confirms that the site says "sent". It was tested with Dovecot and GreenMail mail servers, not yet with Gmail; Microsoft 365 and Outlook.com mailboxes cannot be used.
+- **The presets never log in to your shop.** A WooCommerce shop that requires login before checkout is checked up to the login; its checkout and payment methods are *not tested*.
 - **CAPTCHAs and recognised bot challenges** (Cloudflare, Sucuri, Wordfence, Imunify360, rate limiting) are *not tested* until you allow-list the monitor. A plain "403 Forbidden" from a firewall it does not recognise counts as a failure, because real visitors may be refused too.
 - **Payment methods are checked as offered, not paid with.** Without `expectPayments` the check only fails when no method is offered at all.
 - **Shopify's checkout changes often**, so the `shopify` preset is beta.
@@ -266,7 +289,7 @@ Channels, timing and the webhook payload: [docs/alerts.md](docs/alerts.md). On a
 - A white-label HTML report and dashboard: `report.brandName`, `report.brandUrl` and `report.poweredBy: false` under `settings`.
 - Alerts and reports in English, Greek or Spanish (one language per installation).
 - A free health check for a prospect with `check --report`, with their permission ([how](docs/deployment.md#one-off-checks-and-reports)).
-- Today every alert goes to every channel; alerts per client are planned for v0.2.
+- Today every alert goes to every channel; alerts per client are planned for v0.3.
 
 Want to offer monitoring under your own brand without running servers? Ask about our [Resellers & Partners programme](mailto:info@nxdpro.com?subject=JourneyGuard%20for%20agencies).
 
@@ -277,6 +300,7 @@ Want to offer monitoring under your own brand without running servers? Ask about
 | [Presets](docs/presets.md) | Every stage and option of `website`, `woocommerce`, `shopify` and `contact-form` |
 | [Configuration](docs/configuration.md) | Settings, sites, custom journeys, steps, selectors, exit codes |
 | [Alerts](docs/alerts.md) | Telegram, Discord, Slack, email, the webhook payload, when alerts fire |
+| [GitHub Action](docs/github-action.md) | Checks on a schedule without a server: a workflow to copy, every input, what to expect |
 | [Deployment](docs/deployment.md) | Docker Compose, HTTPS, systemd, cron, CI, backups, troubleshooting |
 | [Firewalls](docs/firewalls.md) | Allow-listing for Cloudflare, Wordfence, Sucuri and Imunify360 |
 | [Safety](docs/safety.md) | Safe mode, side effects, analytics, your data |
@@ -288,7 +312,7 @@ Want to offer monitoring under your own brand without running servers? Ask about
 <summary><b>Will it place orders or send messages?</b></summary>
 <br>
 
-No orders or payments: the presets stop once the payment step has loaded, and safe mode blocks order buttons and order requests in your own journeys too. A monitored contact form sends one real test message a day so you know mail works; `check` and `submit: false` never send.
+No orders or payments: the presets stop once the payment step has loaded, and safe mode blocks order buttons and order requests in your own journeys too. A monitored contact form sends one real test message a day; `check` and `submit: false` never send.
 
 </details>
 
@@ -312,7 +336,7 @@ In Google Tag Manager, add a trigger exception for visits whose user agent conta
 <summary><b>Where does my data go? Is it GDPR-friendly?</b></summary>
 <br>
 
-It runs on your own server, stores screenshots of your own pages and sends data nowhere except the alert channels you configure.
+It runs on your own server, stores screenshots of your own pages and sends data nowhere except the alert channels you configure. With the GitHub Action the check runs on GitHub's machines and the report is stored with the run, so use a private repository if others should not see it.
 
 </details>
 
@@ -320,7 +344,7 @@ It runs on your own server, stores screenshots of your own pages and sends data 
 <summary><b>What do I need to run it?</b></summary>
 <br>
 
-For a one-off check, any computer with Docker. For monitoring, one always-on container (amd64 or arm64): 1 vCPU and 1–2 GB RAM handle dozens of journeys, because journeys run one at a time. A GitHub Action that runs checks without a server is planned for v0.2, or [we can run it for you](#professional-help).
+For a one-off check, any computer with Docker. For monitoring, one always-on container (amd64 or arm64): 1 vCPU and 1–2 GB RAM handle dozens of journeys, because journeys run one at a time. Without a server, [let GitHub run it](#no-server-let-github-run-it), or [we can run it for you](#professional-help).
 
 </details>
 
@@ -328,21 +352,21 @@ For a one-off check, any computer with Docker. For monitoring, one always-on con
 <summary><b>Which platforms are supported?</b></summary>
 <br>
 
-WooCommerce, Shopify (beta) and any website or contact form. PrestaShop and OpenCart presets are planned for v0.2 (Magento is under discussion). Until then, describe the journey in YAML.
+WooCommerce, Shopify (beta) and any website or contact form. PrestaShop and OpenCart presets are planned for v0.3 (Magento is under discussion). Until then, describe the journey in YAML.
 
 </details>
 
 ## Roadmap
 
-- **v0.2, Trust the results:** inbox verification for forms (IMAP), PrestaShop and OpenCart presets, alerts per site, reminders for long outages, maintenance windows.
-- **v0.3, Explain more:** optional AI diagnosis with your own key, visual change detection, performance budgets, a journey recorder.
-- **v0.4, Teams and agencies:** multi-user dashboard, public status page, agency workspaces.
+- **v0.3, More shops, alerts per client:** PrestaShop and OpenCart presets, alerts per site, a warning when a payment method disappears, reminders for long outages, quiet hours, maintenance windows.
+- **v0.4, Explain more:** optional AI diagnosis with your own key, visual change detection, performance budgets, a journey recorder.
+- **v0.5, Teams and agencies:** multi-user dashboard, public status page, agency workspaces.
 
 Full list and voting: [ROADMAP.md](ROADMAP.md). Platform requests are welcome.
 
 ## Contributing
 
-Bug and false-alarm reports, presets for new platforms (PrestaShop, OpenCart, Magento), diagnosis rules, translations and docs are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); `npm test` builds the project and runs the 65 tests, the end-to-end ones against the bundled demo shop. The `shopify` preset has no end-to-end test yet, and help is welcome.
+Bug and false-alarm reports, presets for new platforms (PrestaShop, OpenCart, Magento), diagnosis rules, translations and docs are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); `npm test` builds the project and runs every test, the end-to-end ones against the bundled demo shop. The `shopify` preset has no end-to-end test yet, and help is welcome.
 
 ## Professional help
 
