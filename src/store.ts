@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
+import type { PaymentMemory } from './payments.js';
 import type { Language, ResolvedJourney, ResolvedSite, RunResult, RunStatus } from './types.js';
 
 export interface JourneyState {
@@ -39,6 +40,8 @@ export interface JourneyState {
   loginReachedAt?: string;
   /** Whether the owner was already told that this journey cannot be tested, for the current stretch of runs stopped by something other than a checkout login. */
   untestedAlerted?: boolean;
+  /** The payment methods the checks have seen, to notice when one disappears. */
+  payments?: PaymentMemory;
 }
 
 /**

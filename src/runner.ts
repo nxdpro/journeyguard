@@ -5,6 +5,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import type {
   Evidence,
   FailedRequest,
+  PaymentSnapshot,
   ResolvedJourney,
   ResolvedSite,
   RunResult,
@@ -183,6 +184,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
   let blocked: { reason: string; status: 'failed' | 'not_tested' } | undefined;
   let evidence: Evidence | undefined;
   let runtimeNotTested = false;
+  let payments: PaymentSnapshot | undefined;
 
   for (const stage of journey.stages) {
     if (blocked) {
@@ -209,6 +211,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
     const warnings: string[] = [];
     let stageError: string | undefined;
     let stageNotTested: string | undefined;
+    let offered: PaymentSnapshot | undefined;
 
     for (const step of stage.steps) {
       const timeout = step.timeout !== undefined ? parseDuration(step.timeout) : defaultTimeout;
@@ -218,6 +221,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
         timeoutMs: timeout,
         safeMode: settings.safeMode,
         info,
+        recordPayments: (snapshot) => (offered = snapshot),
         warn: (m) => warnings.push(m),
         lastStatus: () => lastStatus,
         failedRequests: () => failedRequests,
@@ -275,6 +279,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
     stages.push(result);
     opts.onStage?.(result);
 
+    if (!stageError && !stageNotTested) payments = offered ?? payments;
     if (stageError) {
       failedStage = stage.name;
       evidence = await captureEvidence(page, dir, consoleErrors, failedRequests, lastStatus);
@@ -314,6 +319,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
     hints: [],
     info,
   };
+  if (payments) run.payments = payments;
   if (runtimeNotTested) run.inconclusive = true;
   if (!evidence && status !== 'passed') {
     run.evidence = { url: undefined, consoleErrors: consoleErrors.slice(-20), failedRequests: failedRequests.slice(-30) };

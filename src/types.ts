@@ -227,6 +227,22 @@ export interface StageResult {
   reason?: string;
 }
 
+export interface PaymentMethod {
+  /** The technical id of the method (the value of its input). */
+  id: string;
+  /** What the customer reads. */
+  label: string;
+}
+
+/** The payment methods a customer could choose from in one check. */
+export interface PaymentSnapshot {
+  /** The path of the product that was in the cart, with its query string. */
+  cart: string;
+  methods: PaymentMethod[];
+  /** Ids of the methods whose absence fails the check, because an entry of `expectPayments` names only them. */
+  expected?: string[];
+}
+
 export interface RunResult {
   id: string;
   siteId: string;
@@ -243,6 +259,8 @@ export interface RunResult {
   evidence?: Evidence;
   hints: Hint[];
   info: Record<string, string | number | boolean>;
+  /** The payment methods on offer, when the stage that reads them worked. */
+  payments?: PaymentSnapshot;
   /** A stage could not be verified (CAPTCHA, bot challenge): the run proves neither failure nor recovery. */
   inconclusive?: boolean;
   /** The monitor itself failed (browser crash, configuration error); the site may be fine. */
@@ -256,6 +274,8 @@ export interface StepContext {
   safeMode: boolean;
   /** Values discovered during the run (e.g. product URL), shown in reports. */
   info: Record<string, string | number | boolean>;
+  /** Records the payment methods on offer, for the notice about one that disappears. Kept only when the stage works. */
+  recordPayments: (snapshot: PaymentSnapshot) => void;
   /** Record a non-fatal observation. */
   warn: (message: string) => void;
   /** HTTP status of the last main-frame navigation. */

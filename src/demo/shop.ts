@@ -67,8 +67,38 @@ const checkoutParams = (guest: 'yes' | 'no') => `<script>var wc_checkout_params=
  * the class "woocommerce": that class alone says nothing about what the page shows.
  */
 const SEARCH_WIDGET = `<div class="widget woocommerce widget_product_search"><form role="search" method="get" class="woocommerce-product-search" action="/"><input type="search" class="search-field" name="s" aria-label="Search products"><button type="submit" value="Search">Search</button></form></div>`;
-const CARD_AND_COD = `<li class="wc_payment_method payment_method_stripe"><input type="radio" name="payment_method" value="stripe" checked> <label>Credit / debit card</label></li>
-<li class="wc_payment_method payment_method_cod"><input type="radio" name="payment_method" value="cod"> <label>Cash on delivery</label></li>`;
+/** A payment method of the demo shop. The label may hold markup, as a gateway's logo does. */
+export interface DemoPayment {
+  id: string;
+  label: string;
+}
+const DEMO_PAYMENTS: DemoPayment[] = [
+  { id: 'stripe', label: 'Credit / debit card' },
+  { id: 'cod', label: 'Cash on delivery' },
+];
+/** The payment methods as the classic checkout template prints them; the chosen one shows its own fields. */
+const classicPayments = (methods: DemoPayment[]) =>
+  methods
+    .map(
+      ({ id, label }, i) => `<li class="wc_payment_method payment_method_${id}"><input id="payment_method_${id}" type="radio" class="input-radio" name="payment_method" value="${id}"${i ? '' : ' checked'}> <label for="payment_method_${id}">
+\t\t${label} </label>${i ? '' : `<div class="payment_box payment_method_${id}"><label><input type="radio" name="${id}_instalments" value="3" checked> 3 instalments</label></div>`}</li>`,
+    )
+    .join('\n');
+const CARD_AND_COD = classicPayments(DEMO_PAYMENTS);
+/** The same in the block checkout: the script puts the options in place of a loading skeleton. */
+const blockPayments = (methods: DemoPayment[]) => {
+  const name = 'radio-control-wc-payment-method-options';
+  const options = methods
+    .map(
+      ({ id, label }, i) => `<div class="wc-block-components-radio-control-accordion-option"><label class="wc-block-components-radio-control__option" for="${name}-${id}"><input id="${name}-${id}" class="wc-block-components-radio-control__input" type="radio" name="${name}" value="${id}"${i ? '' : ' checked'}><div class="wc-block-components-radio-control__option-layout"><div class="wc-block-components-radio-control__label-group"><span id="${name}-${id}__label" class="wc-block-components-radio-control__label"><span class="wc-block-components-payment-method-label">${label}</span></span></div></div></label>${i ? '' : `<div id="${name}-${id}__content" class="wc-block-components-radio-control-accordion-content"><label><input type="radio" name="${id}_instalments" value="3" checked> 3 instalments</label></div>`}</div>`,
+    )
+    .join('');
+  return `<div class="wp-block-woocommerce-checkout wc-block-checkout"><form class="wc-block-components-form wc-block-checkout__form" action="/order/" method="post">
+<label for="email">Email address</label><input id="email" type="email">
+<div class="wc-block-checkout__payment-method" id="payment-method"><div class="wc-block-components-skeleton">Loading payment options</div></div>
+<button type="submit" class="wc-block-components-checkout-place-order-button">Place Order</button></form></div>
+<script>setTimeout(function(){document.getElementById('payment-method').innerHTML=${JSON.stringify(`<div class="wc-block-components-radio-control">${options}</div>`).replace(/</g, '\\u003c')};},300);</script>`;
+};
 
 /**
  * Checkout pages of shops where logging in matters, by shape (test pages, opened with checkoutPath).
@@ -255,6 +285,8 @@ export interface DemoShop {
   mode: () => BreakMode;
   /** Gives the contact form a mailbox to send to (none by default) and says what happens to its email. */
   setMail: (mailbox: DemoMailbox | undefined, fate?: MailFate, lateMs?: number) => void;
+  /** What the checkout offers from now on, and which checkout the shop uses. Without arguments: as it was at the start. */
+  setPayments: (methods?: DemoPayment[], checkout?: 'classic' | 'blocks') => void;
   /** Contact messages the form accepted ("sent"), whatever happened to the email afterwards. */
   contactMessages: () => number;
   close: () => Promise<void>;
@@ -265,6 +297,8 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
   let checkoutHits = 0;
   let orders = 0;
   let contactMessages = 0;
+  let payments = DEMO_PAYMENTS;
+  let checkout: 'classic' | 'blocks' = 'classic';
   let mail: { mailbox: DemoMailbox; fate: MailFate; lateMs: number } | undefined;
   const pending = new Set<NodeJS.Timeout>();
 
@@ -406,13 +440,14 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
       if (mode === 'login-required') {
         return html(200, layout('Checkout', `${SEARCH_WIDGET}<h1>Checkout</h1><div class="woocommerce">${NOTICES}${LOGIN_FORM}${NOTICES}You must be logged in to checkout.</div>${checkoutParams('no')}`));
       }
+      if (checkout === 'blocks' && mode === 'none') return html(200, layout('Checkout', `<h1>Checkout</h1>${blockPayments(payments)}`));
       // WooCommerce leaves out the payment methods when the order total is zero.
       const methods =
         mode === 'free-order'
           ? ''
           : mode === 'payment'
           ? '<ul class="wc_payment_methods payment_methods methods"><li class="woocommerce-notice woocommerce-notice--info woocommerce-info">Sorry, it seems that there are no available payment methods. Please contact us if you require assistance.</li></ul>'
-          : `<ul class="wc_payment_methods payment_methods methods">${CARD_AND_COD}</ul>`;
+          : `<ul class="wc_payment_methods payment_methods methods">${classicPayments(payments)}</ul>`;
       return html(
         200,
         layout(
@@ -544,6 +579,10 @@ f.className='wpcf7-form '+({mail_sent:'sent',spam:'spam',validation_failed:'inva
         mode: () => mode,
         setMail: (mailbox, fate = 'inbox', lateMs = 2_000) => {
           mail = mailbox ? { mailbox, fate, lateMs } : undefined;
+        },
+        setPayments: (methods = DEMO_PAYMENTS, kind = 'classic') => {
+          payments = methods;
+          checkout = kind;
         },
         contactMessages: () => contactMessages,
         close: () =>

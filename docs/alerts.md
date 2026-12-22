@@ -31,6 +31,7 @@ A stage that ran and did not fail **passed**, also when it carries a warning suc
 | stopped at the checkout login, an alert is open, everything before the checkout passed, and the shop is known to require login or no check has ever seen a guest get through its checkout | "The checkout page loads again and asks customers to log in", once. The alert is closed. The message does not say "working again": JourneyGuard cannot test beyond the login, and it says so. |
 | stopped at the checkout login of a shop where an earlier check got through the checkout as a guest | The login notice, once (see below). If an alert is open and its fault could not be seen fixed in this check, the notice closes it and says so. If the stage that failed is before the checkout and passed in this check, you get two messages in the same check: "working again", which closes the alert, and the notice without the closing sentence. |
 | could not be tested for any other reason, and an alert is open | Nothing. The alert stays open, exactly as it was, until one of the rows above closes it. The "could not be tested for a while" reminder may still arrive. |
+| passed the payment stage, and a payment method that JourneyGuard knows was missing in two such checks in a row | One notice (see [below](#when-a-payment-method-disappears)), next to whatever the rows above send. It opens no alert and closes none. |
 
 What follows from the table:
 
@@ -39,6 +40,15 @@ What follows from the table:
 - "Working again" is never sent while the stage that failed has not been seen working. A check that got past the homepage and was stopped by a firewall before the payment says nothing about a payment that was broken. The shop that requires login gets its own closing message, which says only what was seen: the checkout page loads and asks for a login, and what lies behind it was not tested.
 - A message that no channel accepted is sent by the next check that still calls for it.
 - To a webhook, "the checkout page loads again and asks customers to log in" is a `recovery` event, like "working again": it is the event that closes the `failure`.
+
+### When a payment method disappears
+
+On a WooCommerce shop, a payment method that was there in at least 3 checks and is then missing in 2 checks in a row is told once: "«Credit card» is no longer offered at checkout". The notice says when it was last offered, in how many checks, and what is offered now. Then it gives the two possible reasons side by side: you made this change yourself, and there is nothing to do; or you did not, and the settings of the payment provider should be looked at now.
+
+- It is not a failure alert. The other methods are still offered, so the journey stays *passed*.
+- Several methods that go together are one notice. After it, they are not mentioned again for 30 days, also if they come and go, and nothing is sent when they come back. A method that was offered again for 7 days without a gap counts as repaired: if it disappears after that, you get a new notice.
+- The dashboard and the report show a note for 7 days, also when no alert channel is configured.
+- To get a failure alert whenever a method is missing, name it in `expectPayments`. To switch the notice off, set `paymentMemory: false`. Both are options of the preset: see [Presets](presets.md#when-a-payment-method-disappears), also for what is compared and what is not.
 
 ### Shops that require login before checkout
 
@@ -129,6 +139,6 @@ POSTs JSON to any URL, for n8n, Make, Zapier, PagerDuty bridges or your own syst
   url: https://hooks.example.com/journeyguard
 ```
 
-`event` is `failure`, `recovery` ("working again", or the checkout page of a shop that requires login loading again and asking for the login), `test`, `untested` (a journey has been *not tested* for a day, or three intervals if that is longer), `login-started` (a checkout that a guest got through before now asks customers to log in first), `monitor` (JourneyGuard itself cannot run checks) or `monitor-recovered`. Webhooks are not signed: put a secret in the URL (`url: https://hooks.example.com/journeyguard?token=${WEBHOOK_TOKEN}`) and check it on the receiving side.
+`event` is `failure`, `recovery` ("working again", or the checkout page of a shop that requires login loading again and asking for the login), `test`, `untested` (a journey has been *not tested* for a day, or three intervals if that is longer), `login-started` (a checkout that a guest got through before now asks customers to log in first), `payment-change` (a payment method is no longer offered at checkout; `status` is that of the check, normally `passed`), `monitor` (JourneyGuard itself cannot run checks) or `monitor-recovered`. Webhooks are not signed: put a secret in the URL (`url: https://hooks.example.com/journeyguard?token=${WEBHOOK_TOKEN}`) and check it on the receiving side.
 
 Set `language: el` for Greek or `language: es` for Spanish alerts, and `dashboard.publicUrl` to include a link to the dashboard.

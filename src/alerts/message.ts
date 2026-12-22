@@ -1,8 +1,9 @@
-import type { Language, RunResult } from '../types.js';
-import { localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
+import type { Language, PaymentMethod, RunResult } from '../types.js';
+import type { RememberedMethod } from '../payments.js';
+import { dateTime, localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
 import { escapeHtml, formatDuration } from '../util.js';
 
-export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started';
+export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started' | 'payment-change';
 
 export interface AlertMessage {
   kind: AlertKind;
@@ -19,11 +20,18 @@ export interface AlertMessage {
   run: RunResult;
 }
 
+/** The payment methods a notice is about: what is missing, under which names, and what is offered now. */
+export interface PaymentNews {
+  gone: RememberedMethod[];
+  names: string[];
+  offered: (PaymentMethod & { isNew: boolean })[];
+}
+
 export function buildMessage(
   run: RunResult,
   kind: AlertKind,
   lang: Language,
-  opts: { downForMs?: number; publicUrl?: string; screenshotPath?: string; closesAlert?: boolean; loginBack?: boolean } = {},
+  opts: { downForMs?: number; publicUrl?: string; screenshotPath?: string; closesAlert?: boolean; loginBack?: boolean; payments?: PaymentNews } = {},
 ): AlertMessage {
   const icon = kind === 'recovery' || kind === 'monitor-recovered' ? '✅' : kind === 'test' ? '🔔' : kind === 'monitor' ? '⚠️' : '❌';
   // A login shop whose checkout page loads again and asks for a login was not seen "working again":
@@ -51,6 +59,29 @@ export function buildMessage(
       text: `${title2}\n${run.siteUrl}\n\n${detail}`,
       telegramHtml: `<b>${escapeHtml(title2)}</b>\n${escapeHtml(run.siteUrl)}\n\n${escapeHtml(detail)}`,
       emailHtml: `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:640px"><h2 style="color:#b45309">${escapeHtml(title2)}</h2><p><a href="${escapeHtml(run.siteUrl)}">${escapeHtml(run.siteUrl)}</a></p><p>${escapeHtml(detail).replace(/\n/g, '<br>')}</p></body></html>`,
+      run,
+    };
+  }
+  const link = opts.publicUrl
+    ? `${opts.publicUrl.replace(/\/$/, '')}/#${encodeURIComponent(`${run.siteId}/${run.journeyId}`)}`
+    : undefined;
+  if (kind === 'payment-change' && opts.payments) {
+    // Only the owner knows whether the method was removed on purpose: say what was seen, then both
+    // readings side by side. The journey itself did not fail.
+    const { gone, names, offered } = opts.payments;
+    const title2 = `⚠️ ${run.siteName}: ${t(lang, gone.length > 1 ? 'paymentsGone' : 'paymentGone').replace('{methods}', () => names.map((n) => `«${n}»`).join(', '))}`;
+    const seen = gone.map((g, i) =>
+      t(lang, 'paymentLastSeen').replace(/\{(\w+)\}/g, (_, k) => ({ method: names[i], runs: g.runs, date: dateTime(g.lastSeen, lang), missing: g.missing })[k as string] + ''),
+    );
+    const now = `${t(lang, 'paymentsOffered')}: ${offered.map((o) => (o.isNew ? `${o.label} (${t(lang, 'paymentNew')})` : o.label)).join(', ')}`;
+    const detail = [[...seen, now].join('\n'), t(lang, 'paymentReadings'), t(lang, 'paymentNotice')].join('\n\n');
+    return {
+      kind,
+      title: title2,
+      text: `${title2}\n${run.siteUrl}\n\n${detail}${link ? `\n\n${link}` : ''}`,
+      telegramHtml: `<b>${escapeHtml(title2)}</b>\n${escapeHtml(run.siteUrl)}\n\n${escapeHtml(detail)}${link ? `\n\n<a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'dashboard'))}</a>` : ''}`,
+      emailHtml: `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:640px"><h2 style="color:#b45309">${escapeHtml(title2)}</h2><p><a href="${escapeHtml(run.siteUrl)}">${escapeHtml(run.siteUrl)}</a></p><p>${escapeHtml(detail).replace(/\n/g, '<br>')}</p>${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'openDashboard'))}</a></p>` : ''}</body></html>`,
+      link,
       run,
     };
   }
@@ -100,9 +131,6 @@ export function buildMessage(
     }
   }
   const hint = run.hints[0];
-  const link = opts.publicUrl
-    ? `${opts.publicUrl.replace(/\/$/, '')}/#${encodeURIComponent(`${run.siteId}/${run.journeyId}`)}`
-    : undefined;
 
   const lines = [title, run.siteUrl, '', ...stageLines];
   if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${localizeError(failed.error ?? '', lang)}`);

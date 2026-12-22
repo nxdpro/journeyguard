@@ -54,6 +54,15 @@ const STRINGS = {
     loginStartedClosesAlert: 'The problem reported earlier can no longer be confirmed as fixed, because the checks no longer get that far. No "working again" message will follow for it.',
     loginBack: '«{journey}»: the checkout page loads again and asks customers to log in',
     loginBackDetail: 'JourneyGuard cannot test beyond the login.',
+    paymentGone: '{methods} is no longer offered at checkout',
+    paymentsGone: '{methods} are no longer offered at checkout',
+    paymentBack: '{methods} was missing from checkout for a while and is offered again',
+    paymentNoticed: 'Noticed on {date}.',
+    paymentLastSeen: '«{method}» was offered in {runs} checks, the last time on {date}. The last {missing} checks that read the payment methods did not find it.',
+    paymentsOffered: 'Offered now',
+    paymentNew: 'new',
+    paymentReadings: 'There are two possible reasons. Either you made this change yourself: then there is nothing to do. Or you did not: then look at the settings of the payment provider now. The usual causes are expired keys and a plugin update.',
+    paymentNotice: 'This is a notice, not a failure: other payment methods are still on offer. It is sent once. To get a failure alert whenever a method you depend on is missing, name it in expectPayments.',
   },
   el: {
     passed: 'Επιτυχία',
@@ -108,6 +117,15 @@ const STRINGS = {
     loginStartedClosesAlert: 'Το πρόβλημα για το οποίο ειδοποιηθήκατε νωρίτερα δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε, επειδή οι έλεγχοι δεν φτάνουν πια μέχρι εκεί. Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά» για αυτό.',
     loginBack: 'Διαδρομή «{journey}»: η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν',
     loginBackDetail: 'Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση.',
+    paymentGone: 'Ο τρόπος πληρωμής {methods} δεν προσφέρεται πλέον στο ταμείο',
+    paymentsGone: 'Οι τρόποι πληρωμής {methods} δεν προσφέρονται πλέον στο ταμείο',
+    paymentBack: 'Ο τρόπος πληρωμής {methods} έλειπε για ένα διάστημα από το ταμείο και προσφέρεται ξανά',
+    paymentNoticed: 'Διαπιστώθηκε στις {date}.',
+    paymentLastSeen: 'Ο τρόπος πληρωμής «{method}» προσφερόταν σε {runs} ελέγχους, τελευταία φορά στις {date}. Οι τελευταίοι {missing} έλεγχοι που διάβασαν τους τρόπους πληρωμής δεν τον βρήκαν.',
+    paymentsOffered: 'Προσφέρονται τώρα',
+    paymentNew: 'νέος',
+    paymentReadings: 'Υπάρχουν δύο πιθανές εξηγήσεις. Είτε κάνατε εσείς αυτή την αλλαγή: τότε δεν χρειάζεται καμία ενέργεια. Είτε δεν την κάνατε: τότε ελέγξτε τώρα τις ρυθμίσεις του παρόχου πληρωμών. Οι συνηθισμένες αιτίες είναι κλειδιά που έληξαν και η ενημέρωση ενός προσθέτου.',
+    paymentNotice: 'Αυτό είναι ενημέρωση, όχι βλάβη: προσφέρονται ακόμη άλλοι τρόποι πληρωμής. Στέλνεται μία φορά. Για να λαμβάνετε ειδοποίηση βλάβης κάθε φορά που λείπει ένας τρόπος πληρωμής στον οποίο βασίζεστε, γράψτε τον στο expectPayments.',
   },
   es: {
     passed: 'Correcto',
@@ -162,6 +180,15 @@ const STRINGS = {
     loginStartedClosesAlert: 'El problema del que se avisó antes ya no se puede confirmar como resuelto, porque las comprobaciones ya no llegan hasta ahí. No habrá un mensaje de «vuelve a funcionar» para él.',
     loginBack: '«{journey}»: la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión',
     loginBackDetail: 'JourneyGuard no puede comprobar más allá del inicio de sesión.',
+    paymentGone: '{methods} ya no se ofrece en el proceso de compra',
+    paymentsGone: '{methods} ya no se ofrecen en el proceso de compra',
+    paymentBack: '{methods} faltó durante un tiempo en el proceso de compra y se ofrece de nuevo',
+    paymentNoticed: 'Detectado el {date}.',
+    paymentLastSeen: '«{method}» se ofreció en {runs} comprobaciones, la última vez el {date}. Las últimas {missing} comprobaciones que leyeron los métodos de pago no lo encontraron.',
+    paymentsOffered: 'Se ofrecen ahora',
+    paymentNew: 'nuevo',
+    paymentReadings: 'Hay dos explicaciones posibles. O has hecho tú este cambio: entonces no hay nada que hacer. O no lo has hecho: entonces revisa ahora la configuración del proveedor de pago. Las causas habituales son claves caducadas y la actualización de un plugin.',
+    paymentNotice: 'Esto es un aviso, no un fallo: se siguen ofreciendo otros métodos de pago. Se envía una sola vez. Para recibir una alerta de fallo cada vez que falte un método del que dependes, escríbelo en expectPayments.',
   },
 } as const;
 
@@ -169,6 +196,13 @@ export type MessageKey = keyof (typeof STRINGS)['en'];
 
 export function t(lang: Language, key: MessageKey): string {
   return STRINGS[lang][key] ?? STRINGS.en[key];
+}
+
+/** A date and time as people in that language write it, with the time zone: the monitor may run in another one than its reader. */
+export function dateTime(iso: string, lang: Language): string {
+  return new Date(iso).toLocaleString(lang === 'el' ? 'el-GR' : lang === 'es' ? 'es-ES' : 'en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+  });
 }
 
 export function statusLabel(lang: Language, status: StageStatus): string {

@@ -211,7 +211,7 @@ async function load(file: string, overrides: { headed?: boolean; port?: string; 
 
 async function writeReport(file: string, runs: RunResult[], config: Config, json = false): Promise<boolean> {
   const store = new Store(config.settings.dataDir);
-  const html = await renderReport(viewsFromRuns(runs), config.settings, (run, f) => store.artifactPath(run.siteId, run.journeyId, run.id, f) ?? '');
+  const html = await renderReport(viewsFromRuns(runs, await store.readState()), config.settings, (run, f) => store.artifactPath(run.siteId, run.journeyId, run.id, f) ?? '');
   try {
     await writeFile(file, html);
   } catch (e) {

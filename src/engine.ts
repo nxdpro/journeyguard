@@ -3,6 +3,7 @@ import type { Config, ResolvedJourney, ResolvedSite, RunResult } from './types.j
 import { launchBrowser, MonitorError, newRunId, runJourney } from './runner.js';
 import { Store, stateKey, type JourneyState } from './store.js';
 import { buildMessage, dispatch, guestPassedStages, inLanguage, loginNotice, loginStage, loginStop, messageFor, outageStage, seenFixed, transition, type AlertMessage } from './alerts/index.js';
+import { forgetPayments, goneNames, observePayments, offeredNow } from './payments.js';
 import { redact } from './util.js';
 
 /** After this many checks in a row that could not run, the monitor itself is reported as broken. */
@@ -238,6 +239,17 @@ export class Engine {
       if (await send(buildMessage(run, 'untested', this.config.settings.language, { publicUrl }))) {
         if (login) next.loginReminded = true;
         else next.untestedAlerted = true;
+      }
+    }
+    // R12: a payment method that disappeared is told once, as a notice: it opens no alert and closes
+    // none. Without any channel the note on the dashboard is the notice. With alerts switched off for
+    // this run it stays due.
+    const { memory, gone } = observePayments(prev?.payments, run.payments, run.startedAt);
+    next.payments = memory;
+    if (memory && run.payments && gone.length && this.options.alert) {
+      const payments = { gone, names: goneNames(gone, run.payments), offered: offeredNow(memory, run.payments, gone) };
+      if (!canAlert || (await send(buildMessage(run, 'payment-change', this.config.settings.language, { publicUrl, payments })))) {
+        next.payments = forgetPayments(memory, gone, run.startedAt);
       }
     }
     state[key] = next;

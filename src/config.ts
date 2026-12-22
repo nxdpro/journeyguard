@@ -213,6 +213,9 @@ function validateJourney(j: unknown, where: string, problems: string[], warnings
       problems.push(`${where}.interval: ${(e as Error).message}`);
     }
   }
+  // An option that only switches something off must not be ignored because of how "off" is written (no, off, 0).
+  const memory = isObject(j.options) ? j.options.paymentMemory : undefined;
+  if (memory !== undefined && memory !== null && !['true', 'false'].includes(String(memory))) problems.push(`${where}.options.paymentMemory: use true or false`);
   if (j.inbox !== undefined && j.inbox !== null) validateInbox(j, where, problems, warnings, isObject(raw) ? raw.inbox : undefined);
   else delete j.inbox;
 }

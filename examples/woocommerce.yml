@@ -23,6 +23,7 @@ sites:
           # productUrl: /product/test-product/
           # cartPath: /kalathi/          # if your cart page has a custom slug
           # expectPayments: [Viva, Αντικαταβολή]   # alert if one of these disappears, not only when all do
+          # paymentMemory: false                   # no notice when any other method disappears
           # checkoutPath: /tameio/
       - preset: contact-form
         options:

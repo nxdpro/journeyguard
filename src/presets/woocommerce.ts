@@ -1,7 +1,7 @@
 import type { Response } from 'playwright';
-import type { StepContext } from '../types.js';
+import type { PaymentMethod, StepContext } from '../types.js';
 import { gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
-import { resolveUrl } from '../util.js';
+import { resolveUrl, truncate } from '../util.js';
 import { assertNoErrorPage, detectGateways, GATEWAY_SIGNATURES, hrefOf, noFatalErrors, pageText, plain, pollJson, recordLoadTime } from './common.js';
 import { label, optBool, optStr, optStrings, type PresetBuilder } from './options.js';
 
@@ -226,6 +226,85 @@ async function findCartUrl(ctx: StepContext): Promise<string> {
   return resolveUrl(ctx.baseUrl, '/cart/');
 }
 
+/** A method as the page shows it, with the labels of its own fields ("Card number", instalments). */
+interface ShownMethod extends PaymentMethod {
+  fields?: string;
+}
+
+/**
+ * Runs in the page. Every method a customer can choose, as the shop itself pairs id and label: the
+ * classic checkout gives each input a label of its own, the block checkout wraps the input in one.
+ * Radio buttons inside a method (instalments, saved cards) are not methods. Empty while the list is
+ * being loaded or refreshed, and for a checkout that offers express buttons only.
+ */
+function paymentMethodsInPage(): ShownMethod[] {
+  const blockInput = 'input[type="radio"][name="radio-control-wc-payment-method-options"]';
+  // The cover both checkouts lay over the list while they refresh it (not one inside a gateway's own fields).
+  if (document.querySelector(`#payment > .blockOverlay, .wc-block-components-loading-mask ${blockInput}`)) return [];
+  const inputs = document.querySelectorAll<HTMLInputElement>(
+    `#payment li.wc_payment_method input[name="payment_method"], .wc-block-checkout__payment-method ${blockInput}`,
+  );
+  const inert = document.implementation.createHTMLDocument('');
+  const methods: ShownMethod[] = [];
+  for (const input of Array.from(inputs)) {
+    const id = input.value.trim();
+    if (!id || methods.some((m) => m.id === id)) continue;
+    const option = input.closest('li.wc_payment_method, label');
+    const label = Array.from(input.labels ?? [])[0] ?? option?.querySelector('label') ?? option;
+    const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    // The secondary text of a block option (a description, a fee) is not its name.
+    const shown = label?.querySelector('.wc-block-components-radio-control__label') ?? label;
+    // The copy lives in a document of its own: a copied logo must not load, or run its handlers, in the shop's page.
+    const name = shown ? inert.importNode(shown, true) : undefined;
+    const picture = name?.querySelector('img[alt]:not([alt=""])')?.getAttribute('alt')?.trim();
+    const full = text(name);
+    // PayPal puts a "What is PayPal?" link inside its label.
+    name?.querySelectorAll('a, script, style').forEach((el) => el.remove());
+    const fields = Array.from(input.closest('li.wc_payment_method')?.querySelectorAll('.payment_box label') ?? []).map(text).join(' ');
+    methods.push({ id, label: text(name) || full || picture || id, ...(fields ? { fields } : {}) });
+  }
+  return methods;
+}
+
+/** How long the list must stay the same before it is believed. */
+const SETTLED_MS = 1_500;
+
+/**
+ * The methods on offer, once the list has not changed for a while: both checkouts refresh it after the
+ * page has loaded, and a gateway may add itself late. Undefined when it does not settle. A method that
+ * comes later still is read as absent, which is one reason why a single miss is never enough.
+ */
+async function readPaymentMethods(ctx: StepContext): Promise<ShownMethod[] | undefined> {
+  const read = () => ctx.page.evaluate(paymentMethodsInPage).catch(() => [] as ShownMethod[]);
+  const list = (methods: ShownMethod[]) => JSON.stringify(methods.map((m) => [m.id, m.label]));
+  const deadline = Date.now() + Math.min(ctx.timeoutMs, 6_000);
+  let before = list(await read());
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    await ctx.page.waitForTimeout(300);
+    const now = await read();
+    if (list(now) !== before) {
+      before = list(now);
+      since = Date.now();
+    } else if (now.length && Date.now() - since >= SETTLED_MS) return now.map((m) => ({ ...m, label: truncate(m.label, 80) }));
+  }
+  return undefined;
+}
+
+/**
+ * Ids of the methods that are the only answer to an entry of `expectPayments`: without them the check
+ * fails. An entry that several methods answer ("card") would not notice one of them going. The labels
+ * of a method's fields count, because they count in the check itself.
+ */
+export function soleMatches(methods: ShownMethod[], expectPayments: string[]): string[] {
+  const text = (m: ShownMethod) => {
+    const providers = GATEWAY_SIGNATURES.filter((g) => g.pattern.test(`payment_method_${m.id}`)).map((g) => g.name);
+    return plain([m.label, m.id, m.fields ?? '', ...providers].join(' '));
+  };
+  const answers = expectPayments.map((entry) => methods.filter((m) => text(m).includes(plain(entry))));
+  return methods.filter((m) => answers.some((a) => a.length === 1 && a[0] === m)).map((m) => m.id);
+}
+
 export const woocommercePreset: PresetBuilder = (options, { lang }) => {
   const shopPath = optStr(options, 'shopPath') ?? '/shop/';
   const productUrl = optStr(options, 'productUrl');
@@ -234,6 +313,7 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
   // Methods that must stay on offer, e.g. [Viva, Κάρτα]: most local shops also offer cash on
   // delivery, so "at least one method" would never notice a dead card gateway.
   const expectPayments = optStrings(options, 'expectPayments');
+  const paymentMemory = optBool(options, 'paymentMemory', true);
 
   return {
     name: label(lang, 'wooJourney'),
@@ -382,14 +462,17 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                     await ctx.page.waitForTimeout(400);
                   }
                   if (methods === 0) throw new StepError('Checkout shows no payment method to choose');
-                  const labels = await ctx.page
-                    .locator('#payment .wc_payment_methods li label, .wc-block-checkout__payment-method .wc-block-components-radio-control__label')
-                    .allInnerTexts()
-                    .catch(() => []);
-                  if (labels.length) ctx.info.paymentMethods = labels.map((l) => l.trim()).filter(Boolean).join(', ');
+                  const texts = (selector: string) => ctx.page.locator(selector).allInnerTexts().catch(() => [] as string[]);
+                  const blockLabels = '.wc-block-checkout__payment-method .wc-block-components-radio-control__label';
+                  // The fields a method shows ("Card number", instalments) have labels too: they name no method.
+                  const names = await texts(`#payment .wc_payment_methods li label:not(.payment_box label), ${blockLabels}`);
+                  if (names.length) ctx.info.paymentMethods = names.map((l) => l.trim()).filter(Boolean).join(', ');
                   const gateways = await detectGateways(ctx);
                   if (gateways.length) ctx.info.gateways = gateways.join(', ');
                   if (expectPayments.length) {
+                    // Here the labels of the fields count as well: an entry such as "card" may be answered
+                    // only by the "Card number" field of a gateway titled "Online payment".
+                    const labels = await texts(`#payment .wc_payment_methods li label, ${blockLabels}`);
                     // Only methods a customer can pick count: a leftover Stripe script or a "We accept
                     // PayPal" logo in the footer must not hide a gateway that has gone.
                     const ids = await ctx.page
@@ -406,6 +489,13 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                         `Expected payment method is missing: ${missing.join(', ')} (offered: ${String(ctx.info.paymentMethods ?? 'none')})`,
                       );
                     }
+                  }
+                  if (paymentMemory) {
+                    const offered = await readPaymentMethods(ctx);
+                    const product = new URL(String(ctx.info.productUrl));
+                    const expected = soleMatches(offered ?? [], expectPayments);
+                    // With plain permalinks every product has the path "/": the query string tells them apart.
+                    if (offered) ctx.recordPayments({ cart: product.pathname + product.search, methods: offered.map(({ id, label: name }) => ({ id, label: name })), ...(expected.length ? { expected } : {}) });
                   }
                 },
               },

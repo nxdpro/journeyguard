@@ -21,7 +21,7 @@ describe('journey alerts follow one rule table', () => {
   interface Table {
     /**
      * Plays the steps; for each run, the events that were sent ("-" for none, "a+b" for two). A step is
-     * pass, login, fail:Stage or blocked:Stage, +Nd for time going by, hook:down / hook:up for the
+     * pass, no-card (a pass where the card is not offered), login, fail:Stage or blocked:Stage, +Nd for time going by, hook:down / hook:up for the
      * channel. "~Stage" after a run makes that stage slow: it passes with a warning. The closing
      * message of a login shop is a "recovery" event with its own wording: it is shown as "login-back".
      */
@@ -69,7 +69,7 @@ describe('journey alerts follow one rule table', () => {
       const makeRun = (step: string): RunResult => {
         const [shape, slow] = step.split('~') as [string, string | undefined];
         assert.ok(slow === undefined || STAGES.includes(slow), `unknown stage in "${step}"`);
-        const [what, at] = shape === 'login' ? ['login', 'Checkout'] : shape.split(':');
+        const [what, at] = shape === 'login' ? ['login', 'Checkout'] : shape === 'no-card' ? ['pass'] : shape.split(':');
         const stop = at ? STAGES.indexOf(at) : STAGES.length;
         assert.ok(['pass', 'login', 'fail', 'blocked'].includes(what!) && stop >= 0, `unknown step "${shape}"`);
         const reason = what === 'login' ? 'The shop requires customers to log in before checkout, so the guest check stops here.' : 'A firewall stopped the check.';
@@ -95,6 +95,7 @@ describe('journey alerts follow one rule table', () => {
           ),
           hints: what === 'login' ? [{ id: 'login-required', severity: 'info', title: 'The shop requires login before checkout', detail: 'This is how the shop is set up.' }] : [],
           info: what === 'login' ? { loginRequired: true } : {},
+          payments: what === 'pass' ? { cart: '/product/coffee/', methods: [...(shape === 'no-card' ? [] : [{ id: 'stripe', label: 'Card' }]), { id: 'cod', label: 'Cash on delivery' }] } : undefined,
         };
       };
       await body({
@@ -247,13 +248,22 @@ describe('journey alerts follow one rule table', () => {
     });
   });
 
+  test('R12: pass x3, no-card, no-card -> one notice; next to the message that closes an alert, and never one of its own kind again for 30 days', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('pass, pass, pass, no-card, fail:Payment, blocked:Website, no-card, no-card'), ['-', '-', '-', '-', 'failure', '-', 'recovery+payment-change', '-']);
+      const s = (await t.state())!;
+      assert.deepEqual([s.alerted, s.failedStage], ['recovery', undefined]);
+      assert.deepEqual(await t.play('pass, pass, pass, no-card, no-card, +31d, pass, pass, pass, no-card, no-card'), ['-', '-', '-', '-', '-', '-', '-', '-', '-', 'payment-change']);
+    });
+  });
+
   test('in 300 random sequences, with slow stages, every failure alert is closed by exactly one message, none is sent twice, and each message, reminders included, is the one the table gives', async () => {
     let seed = 20261220;
     const pick = <T>(list: T[]): T => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return list[(seed >> 8) % list.length]!;
     };
-    const steps = ['pass', 'login', 'login', 'fail:Website', 'fail:Products', 'fail:Checkout', 'fail:Payment', 'blocked:Website', 'blocked:Checkout', 'blocked:Payment', '+2d'];
+    const steps = ['pass', 'pass', 'pass', 'no-card', 'no-card', 'login', 'login', 'fail:Website', 'fail:Products', 'fail:Checkout', 'fail:Payment', 'blocked:Website', 'blocked:Checkout', 'blocked:Payment', '+2d'];
     const slow = ['', '', '', '~Website', '~Products', '~Cart', '~Checkout'];
     const CHECKOUT = STAGES.indexOf('Checkout');
     const seen = new Set<string>();
@@ -270,8 +280,11 @@ describe('journey alerts follow one rule table', () => {
         let loginAt: number | undefined; // the last of those runs that reached the login
         let loginReminded = false; // R8, once for as long as the shop asks for a login
         let reminded = false; // R8, once per stretch of runs stopped anywhere else
+        let cardSeen = 0; // R12: passed checks that found the card, since it was last forgotten
+        let cardMissing = 0; // passed checks in a row that did not
+        let silentUntil = -1; // no word about the card before then
         const trail: string[] = [];
-        for (let j = 0; j < 14; j++) {
+        for (let j = 0; j < 18; j++) {
           let step = pick(steps);
           if (!step.startsWith('+')) step += pick(slow);
           const from = t.sent.length;
@@ -284,7 +297,7 @@ describe('journey alerts follow one rule table', () => {
           time += 15 * 60_000;
           const where = trail.join(' | ');
           const shape = step.split('~')[0]!;
-          const [what, at] = shape.split(':');
+          const [what, at] = shape === 'no-card' ? ['pass'] : shape.split(':');
           // The first stage that did not work in this run. A slow stage works, so the model never looks at "~".
           const reached = what === 'pass' ? STAGES.length : what === 'login' ? CHECKOUT : STAGES.indexOf(at!);
           const expected: string[] = [];
@@ -332,6 +345,18 @@ describe('journey alerts follow one rule table', () => {
               reminded = true;
             }
           }
+          // R12: only a check that passed the payment stage says anything about the methods.
+          if (shape === 'pass' && time >= silentUntil) {
+            cardSeen++;
+            cardMissing = 0;
+          } else if (shape === 'no-card') {
+            if (cardSeen < 3) cardSeen = 0;
+            else if (++cardMissing === 2) {
+              expected.push('payment-change');
+              cardSeen = cardMissing = 0;
+              silentUntil = time + 30 * DAY;
+            }
+          }
           const names = t.sent.slice(from).map((m) =>
             m.event === 'login-started' && CLOSES.test(m.text)
               ? 'login-started closes'
@@ -352,7 +377,7 @@ describe('journey alerts follow one rule table', () => {
         }
       }
     });
-    assert.deepEqual([...seen].sort(), ['failure', 'login-back', 'login-reminder', 'login-started', 'login-started closes', 'recovery', 'untested'], 'the sequences reached every kind of message');
+    assert.deepEqual([...seen].sort(), ['failure', 'login-back', 'login-reminder', 'login-started', 'login-started closes', 'payment-change', 'recovery', 'untested'], 'the sequences reached every kind of message');
   });
 
   test('login~Website, fail:Checkout~Website, login~Website -> alert, the login is back; fail:Products, blocked:Checkout~Products -> "working again"; fail:Checkout, pass~Cart -> "working again"', async () => {

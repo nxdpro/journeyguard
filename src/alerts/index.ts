@@ -30,13 +30,18 @@ export type { AlertKind, AlertMessage } from './message.js';
  *                                                       login. Stopped anywhere else: once per stretch
  *                                                       of such runs, on a login shop too; a run that
  *                                                       reaches the login ends the stretch
+ *   R12 a known payment method was missing in two       one notice, never an alert: it opens and closes
+ *       checks in a row that read the methods           nothing, and that method is not mentioned again
+ *                                                       for 30 days, or until it was offered again for
+ *                                                       a week without a gap
  *
  * "Passed" for a stage means it ran and did not fail: a stage with a warning (a slow page) works.
  * A "login shop" carries the mark `loginStage` in its state. The mark is set by the notice, or without
  * a word when a run stops at the login and no guest was ever seen to get through that stage; it is
  * cleared only when a guest gets through it.
  *
- * transition() is R1 to R5 and R7, loginNotice() is R6, and the engine sends the reminders of R8.
+ * transition() is R1 to R5 and R7, loginNotice() is R6, the engine sends the reminders of R8, and R12 is
+ * decided in src/payments.ts.
  * Decisions follow the last alert that was actually delivered, so a message no channel accepted is due
  * again on the next run that calls for it.
  * Warnings (slow pages, flaky runs) are shown on the dashboard but never page anyone.

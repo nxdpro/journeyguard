@@ -32,7 +32,8 @@ Options:
 | `cartPath` | auto (`/cart/`) | Your cart page has a translated slug, e.g. `/kalathi/` |
 | `checkoutPath` | auto (`/checkout/`) | e.g. `/tameio/` |
 | `payment` | `true` | Set `false` to skip the payment stage |
-| `expectPayments` | – | Methods that must stay on offer, e.g. `[Viva, Αντικαταβολή]`. Matched against the method names and detected providers, ignoring case and accents. Without it, the stage only checks that *some* method is offered, so a dead card gateway goes unnoticed while cash on delivery still works |
+| `expectPayments` | – | Methods that must stay on offer, e.g. `[Viva, Αντικαταβολή]`. Matched against the method names and detected providers, ignoring case and accents. On the classic checkout the labels of the fields inside a method ("Card number") count too, so an entry that is the method's own name is the safest. If one is missing the stage fails and you get a failure alert. Without it, the stage only fails when *no* method is offered, and a method that disappears is told by a notice (`paymentMemory`) |
+| `paymentMemory` | `true` | Set `false` if you do not want a notice when a payment method disappears, see [below](#when-a-payment-method-disappears) |
 
 Works with classic and block-based cart/checkout. Products whose options load on demand (very large variable products) cannot reveal which combination is in stock; the journey reports *not tested* and asks for a `productUrl` instead of raising a false alarm.
 
@@ -54,6 +55,27 @@ What you are told in those cases:
 - If no check ever got through the checkout as a guest (JourneyGuard's very first check meets such a page, or the checkout has only ever failed), there is nothing to compare with. The result is *not tested* with the hint that the shop requires login, nothing is sent on the first day, and then one reminder arrives. The reminder does not say that nothing is broken: it says that the checkout cannot be tested behind the login and that a shop which does not require login should open its checkout page and look at it. If a failure alert was open, it is closed by "the checkout page loads again and asks customers to log in".
 - There is no failure alert in either case. If your shop does not require login and JourneyGuard says that it does, treat that as a fault in the checkout page.
 
+### When a payment method disappears
+
+Most shops keep cash on delivery or a bank transfer on offer, so a card gateway can go missing while the checkout still works. JourneyGuard remembers which methods the checkout offers and tells you when one is no longer there, without any setting:
+
+- A method is **known** after 3 checks that found it, and **missing** when 2 checks in a row did not find it.
+- You then get **one notice**: when the method was last offered and in how many checks, what is offered now, and which of those methods are new since then (a method that was renamed shows up here). You removed it yourself: nothing to do. You did not: look at the settings of the payment provider.
+- It is a notice, not a failure: the journey stays *passed*, no alert is opened or closed. The dashboard and the report show a note on the journey for 7 days. Without an alert channel, that note is all there is.
+- After the notice the method is not mentioned again for 30 days, also if it comes and goes. Nothing is sent when it comes back. Once it has been offered again for 7 days without a gap, it counts as repaired, and its next disappearance is a new notice.
+
+What is compared, and what is not:
+
+- Only checks whose Payment stage worked count. A check that failed, was *not tested* or could not read the list teaches JourneyGuard nothing.
+- Shops can offer some methods for some products only, so only checks with the same product in the cart are compared. When JourneyGuard picks another product (the usual one is sold out), it starts learning again without a word, and a method that disappears at that very moment is not noticed. A method that was already found missing is not forgotten: if its notice could not be sent yet, it is sent with the next product, unless the method is offered there. Set `productUrl` to keep the product the same.
+- A method that returns with another technical id and the same name is the same method: you replaced the gateway plugin, and customers see no difference.
+- Express buttons (Apple Pay, Google Pay) above the form are not in the list of methods and are not remembered.
+- When all methods disappear at once, the Payment stage fails and you get a failure alert.
+
+There is no setting that turns the notice into a failure alert: that is what `expectPayments` is for. Name the methods your shop cannot do without there. A method named there fails the check when it is missing, so the notice never mentions it as well. If an entry fits several methods (`card` with two card gateways), the check still passes when one of them goes, so you get the notice.
+
+`journeyguard check` starts from nothing each time, so it never compares. Checks with `run --no-alerts` do learn; a notice that is due then is sent by the next check that may send alerts.
+
 ## `shopify` (beta)
 
 Shopify changes its checkout often, so this preset is marked beta: please report false alarms.
@@ -68,6 +90,8 @@ Shopify changes its checkout often, so this preset is marked beta: please report
 | Place order | Always *not tested* |
 
 Options: `productHandle`, `payment`.
+
+A payment method that disappears is not noticed here: the payment step of Shopify's checkout cannot be read reliably enough to compare one check with the next.
 
 ## `contact-form`
 

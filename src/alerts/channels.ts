@@ -39,7 +39,7 @@ export async function sendTelegram(cfg: AlertConfig, msg: AlertMessage): Promise
 }
 
 export async function sendDiscord(cfg: AlertConfig, msg: AlertMessage): Promise<void> {
-  const color = msg.kind === 'recovery' ? 0x15803d : msg.kind === 'test' ? 0x2563eb : 0xb91c1c;
+  const color = msg.kind === 'recovery' ? 0x15803d : msg.kind === 'test' ? 0x2563eb : msg.kind === 'payment-change' ? 0xb45309 : 0xb91c1c;
   const photo = await screenshotBlob(msg);
   const payload = {
     username: 'JourneyGuard',

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Language, RunResult, StageStatus } from './types.js';
-import { localizeError, localizeMailboxReason, statusLabel, t } from './i18n.js';
+import { dateTime, localizeError, localizeMailboxReason, statusLabel, t } from './i18n.js';
 import { escapeHtml as h, formatDuration } from './util.js';
 
 const CSS = readFileSync(fileURLToPath(new URL('./dashboard/styles.css', import.meta.url)), 'utf8');
@@ -18,6 +18,8 @@ export interface JourneyView {
   latest?: RunResult;
   history: { status: RunResult['status']; startedAt: string; id: string }[];
   nextRunAt?: number;
+  /** Payment methods that disappeared in the last days. */
+  paymentNotes?: { name: string; at: string; back: boolean }[];
 }
 
 export interface RenderOptions {
@@ -127,6 +129,9 @@ export function renderJourney(v: JourneyView, opts: RenderOptions): string {
   } else if (run.hints.length) {
     problem = run.hints.map((x) => `<div class="hint ${x.severity}"><b>${h(x.title)}</b>${h(x.detail)}</div>`).join('');
   }
+  const payments = (v.paymentNotes ?? [])
+    .map((n) => `<div class="hint info"><b>${h(t(opts.lang, n.back ? 'paymentBack' : 'paymentGone').replace('{methods}', () => `«${n.name}»`))}</b>${h(t(opts.lang, 'paymentNoticed').replace('{date}', dateTime(n.at, opts.lang)))}${n.back ? '' : ` ${h(t(opts.lang, 'paymentReadings'))}`}</div>`)
+    .join('');
   const notes = run.stages.filter((s) => s.status !== 'failed' && s.reason).map((s) => `<li><b>${h(s.name)}:</b> ${h(localizeError(s.reason!, opts.lang))}</li>`);
   const notesHtml = notes.length ? `<details><summary>${h(t(opts.lang, 'discovered'))}</summary><ul class="small">${notes.join('')}</ul></details>` : '';
 
@@ -143,7 +148,7 @@ export function renderJourney(v: JourneyView, opts: RenderOptions): string {
         .join('')}</div>`
     : '';
 
-  return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}${stages}${problem}${info}${history}${renderEvidence(run, opts)}${notesHtml}</div>`;
+  return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}${stages}${problem}${payments}${info}${history}${renderEvidence(run, opts)}${notesHtml}</div>`;
 }
 
 export function renderSites(views: JourneyView[], opts: RenderOptions): string {

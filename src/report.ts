@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { ResolvedSite, RunResult, Settings } from './types.js';
-import type { Store } from './store.js';
+import { paymentNotes } from './payments.js';
+import { stateKey, type JourneyState, type Store } from './store.js';
 import { LOGO_SVG, page, renderSites, summaryPills, type JourneyView } from './render.js';
 import { t } from './i18n.js';
 import { escapeHtml as h } from './util.js';
@@ -11,6 +12,7 @@ export async function buildViews(
   nextRunAt?: (siteId: string, journeyId: string) => number | undefined,
 ): Promise<JourneyView[]> {
   const views: JourneyView[] = [];
+  const state = await store.readState();
   for (const site of sites) {
     for (const journey of site.journeys) {
       const runs = await store.listRuns(site.id, journey.id, 60);
@@ -24,14 +26,15 @@ export async function buildViews(
         latest: runs[0],
         history: runs.map((r) => ({ id: r.id, status: r.status, startedAt: r.startedAt })),
         nextRunAt: nextRunAt?.(site.id, journey.id),
+        paymentNotes: paymentNotes(state[stateKey(site.id, journey.id)]?.payments),
       });
     }
   }
   return views;
 }
 
-/** Views built straight from fresh results, for one-off runs that are not saved. */
-export function viewsFromRuns(runs: RunResult[]): JourneyView[] {
+/** Views built straight from fresh results, with the notes the state holds about their journeys. */
+export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneyState> = {}): JourneyView[] {
   return runs.map((r) => ({
     siteId: r.siteId,
     siteName: r.siteName,
@@ -41,6 +44,7 @@ export function viewsFromRuns(runs: RunResult[]): JourneyView[] {
     intervalMs: 0,
     latest: r,
     history: [{ id: r.id, status: r.status, startedAt: r.startedAt }],
+    paymentNotes: paymentNotes(state[stateKey(r.siteId, r.journeyId)]?.payments),
   }));
 }
 
