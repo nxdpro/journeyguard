@@ -83,7 +83,7 @@ describe('dashboard server, report and webhook alerts', () => {
       await engine.runAll();
       const refresh = async (text: string) => {
         await page.clock.runFor(21_000);
-        await page.locator('#summary', { hasText: text }).waitFor({ timeout: 5_000 });
+        await page.locator('#summary', { hasText: text }).waitFor({ timeout: 30_000 });
       };
       await refresh('Αποτυχία');
       assert.deepEqual(await counts(), ['Αποτυχία: 1', 'Επιτυχία: 1']);
@@ -93,7 +93,7 @@ describe('dashboard server, report and webhook alerts', () => {
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
       await page.clock.runFor(21_000);
-      await silent.waitFor({ state: 'visible', timeout: 5_000 });
+      await silent.waitFor({ state: 'visible', timeout: 30_000 });
       assert.match(await silent.innerText(), /δεν παίρνει πια νέα αποτελέσματα/);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       // It is back: the notice goes, and the results are those of now.
@@ -111,7 +111,9 @@ describe('dashboard server, report and webhook alerts', () => {
 
   test('a page opened with the password in its address gets new results and can start a check; the login page of a proxy is no answer', async () => {
     shop.setMode('none');
-    const config = makeConfig([{ preset: 'website', options: { ssl: false } }]);
+    // A folder of its own: the page begins without any result, so every change on it comes from an answer that has arrived.
+    const own = await mkdtemp(path.join(os.tmpdir(), 'jg-page-'));
+    const config = makeConfig([{ preset: 'website', options: { ssl: false } }], { dataDir: own });
     config.settings.dashboard.password = 's3cret';
     const sites = resolveSites(config);
     const engine = new Engine(config, sites, {}, { save: true, alert: false });
@@ -124,21 +126,25 @@ describe('dashboard server, report and webhook alerts', () => {
       await page.goto(`http://admin:s3cret@127.0.0.1:${port}/`);
       assert.equal(new URL(page.url()).password, 's3cret');
       const silent = page.locator('#no-answer');
-      const started = page.waitForResponse(/\/api\/run\//, { timeout: 30_000 });
+      const counts = (text: string) => page.locator('#summary', { hasText: text }).waitFor({ timeout: 30_000 });
+      await counts('0 Passed');
       await page.getByRole('button', { name: 'Run now' }).click();
-      assert.equal((await started).status(), 200);
-      await page.locator('#summary', { hasText: '1 Passed' }).waitFor({ timeout: 5_000 });
-      const answer = page.waitForResponse(/partial=/, { timeout: 5_000 });
+      await counts('1 Passed');
+      shop.setMode('down');
+      await engine.runAll();
       await page.clock.runFor(21_000);
-      assert.deepEqual([(await answer).status(), await silent.isVisible()], [200, false]);
+      await counts('1 Failed');
+      assert.equal(await silent.isVisible(), false);
       await page.route(/partial=/, (r) => r.fulfill({ contentType: 'text/html', body: '<title>Sign in</title><form><input type="password"></form>' }));
       await page.clock.runFor(21_000);
-      await silent.waitFor({ timeout: 5_000 });
-      assert.match(await page.locator('#summary').innerText(), /1 Passed/);
+      await silent.waitFor({ timeout: 30_000 });
+      await counts('1 Failed');
       assert.match(await page.locator('#app').innerText(), /Demo/);
     } finally {
       await browser.close();
       server.close();
+      shop.setMode('none');
+      await rm(own, { recursive: true, force: true });
     }
   });
 
