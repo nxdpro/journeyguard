@@ -434,4 +434,12 @@ export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   });
 }
 
+/** The same hints in another language. */
+export function rewordHints(hints: Hint[], language: Language): Hint[] {
+  return hints.map((h) => {
+    const rule = RULES.find((r) => r.id === h.id);
+    return rule ? { ...h, title: rule.title[language], detail: rule.detail[language] } : h;
+  });
+}
+
 export const RULE_IDS = RULES.map((r) => r.id);

@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import { parse } from 'yaml';
-import type { AlertConfig, Config, JourneyConfig, Settings, SiteConfig, Step } from './types.js';
+import { parseDocument } from 'yaml';
+import type { AlertConfig, Config, JourneyConfig, Language, MaintenanceWindow, Settings, SiteConfig, Step } from './types.js';
 import { STEP_ACTIONS } from './types.js';
-import { deepInterpolate, parseDuration } from './util.js';
-import { PRESET_NAMES } from './presets/index.js';
+import { asText, closest, deepInterpolate, parseDuration } from './util.js';
+import { PRESET_NAMES, PRESET_OPTIONS } from './presets/index.js';
+import { destinationKey, looksSecret } from './alerts/routing.js';
+import { FEW_FREE_MINUTES, freeMinutes, hoursText, isTimeZone, looksSwapped, looksSwappedQuiet, parseQuietHours, parseRemindEvery, parseWindow, windowLength, windowText, quietRange } from './timewindow.js';
 import { VERSION } from './version.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser: { headless: true },
   report: { poweredBy: true },
   dashboard: { host: '127.0.0.1', port: 8080 },
+  remindEvery: 86_400_000,
 };
 
 export class ConfigError extends Error {
@@ -32,6 +35,7 @@ export class ConfigError extends Error {
 }
 
 const ALERT_TYPES = ['telegram', 'discord', 'slack', 'email', 'webhook'] as const;
+const LANGUAGES: Language[] = ['en', 'el', 'es'];
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -220,16 +224,43 @@ function validateJourney(j: unknown, where: string, problems: string[], warnings
   else delete j.inbox;
 }
 
-function validateAlert(a: unknown, where: string, problems: string[], rawAlert?: unknown): void {
+/** The first variable in a value as it was written, before variables were replaced; also inside a list. */
+const variableIn = (raw: unknown): string | undefined => /\$\{([A-Z0-9_]+)/i.exec(JSON.stringify(raw) ?? '')?.[1];
+
+/**
+ * What the owner wrote, for repeating it in a message: a variable by its name, never by its value.
+ * Undefined for an address or a token written into the file, and for a list or a block: the place in the file has to do then.
+ */
+function written(value: unknown, raw: unknown): string | undefined {
+  const variable = variableIn(raw);
+  const text = String(variable ? raw : value).trim();
+  return typeof value !== 'object' && !looksSecret(text) ? text : variable ? `\${${variable}}` : undefined;
+}
+
+/**
+ * A channel that is indented one level too deep ("- - type: ...", or a name with the channel below it). Known by
+ * its form: apart from the recipients, which are text, no setting of a channel is a list or a block.
+ */
+function isTooDeep(a: unknown): boolean {
+  return Array.isArray(a) || (isObject(a) && isEmpty(a.type) && Object.values(a).flat().some((v) => isObject(v)));
+}
+
+function validateAlert(a: unknown, where: string, problems: string[], warnings: string[], rawAlert?: unknown): void {
+  if (isTooDeep(a)) {
+    problems.push(`${where}: this is indented one level too deep. Write every channel directly under "alerts:", with one dash: "- type: telegram" and its other settings below "type:". A channel that is defined in another place is written as its name: "- Client A"`);
+    return;
+  }
   if (!isObject(a) || !ALERT_TYPES.includes(a.type as (typeof ALERT_TYPES)[number])) {
     problems.push(`${where}.type: must be one of ${ALERT_TYPES.join(', ')}`);
     return;
   }
   const need = (keys: string[]) => {
     for (const k of keys) {
-      if (a[k]) continue;
-      const rawValue = isObject(rawAlert) ? rawAlert[k] : undefined;
-      const envVar = typeof rawValue === 'string' ? /\$\{([A-Z0-9_]+)/i.exec(rawValue)?.[1] : undefined;
+      // A recipient whose variable is not set would be left out without a word, also when there are others.
+      const values = [a[k]].flat();
+      const rawValues = [isObject(rawAlert) ? rawAlert[k] : undefined].flat();
+      const envVar = values.map((v, i) => (v ? undefined : variableIn(rawValues[i]))).find(Boolean);
+      if (!envVar && values.some(Boolean)) continue;
       problems.push(
         envVar
           ? `${where}.${k}: the environment variable ${envVar} is not set`
@@ -252,11 +283,373 @@ function validateAlert(a: unknown, where: string, problems: string[], rawAlert?:
       need(['smtp', 'from', 'to']);
       break;
   }
+  if (!isEmpty(a.language) && !LANGUAGES.includes(a.language as Language)) {
+    // Older versions ignored this key: a file from before has to keep loading.
+    const language = isObject(rawAlert) ? written(a.language, rawAlert.language) : undefined;
+    warnings.push(`${where}.language: ${language ? `"${language}"` : 'this value'} is not known here, use en, el or es; this channel gets the language of the settings`);
+    delete a.language;
+  }
+  if (isEmpty(a.language)) delete a.language;
+  if (typeof a.name === 'object' && a.name !== null) {
+    warnings.push(`${where}.name: ignored, because a name is one line of text, e.g. name: Client A`);
+    delete a.name;
+  }
+}
+
+/** A site or a journey that may have its own list of channels, with its place in the file for messages. */
+interface AlertPlace {
+  where: string;
+  owner: Record<string, unknown>;
+  raw: unknown;
+}
+
+const sameName = (name: unknown) => String(name).trim().toLowerCase();
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
+
+/**
+ * Checks every list of channels in the file: the global one, those of the sites and those of the
+ * journeys. In the lists of sites and journeys, a name is replaced by the channel it names. Returns
+ * the global channels.
+ */
+function validateAlerts(data: Record<string, unknown>, raw: Record<string, unknown>, problems: string[], warnings: string[]): AlertConfig[] {
+  const rawList = (v: unknown, key: string): unknown[] => (isObject(v) && Array.isArray(v[key]) ? (v[key] as unknown[]) : []);
+  const objects = (list: unknown) => (Array.isArray(list) ? list : []).map((o, i) => [o, i] as const).filter((e): e is [Record<string, unknown>, number] => isObject(e[0]));
+
+  const sites = objects(data.sites).map(([owner, i]): AlertPlace => ({ where: `sites[${i}]`, owner, raw: rawList(raw, 'sites')[i] }));
+  const journeysOf = (site: AlertPlace) =>
+    objects(site.owner.journeys).map(([owner, k]): AlertPlace => ({ where: `${site.where}.journeys[${k}]`, owner, raw: rawList(site.raw, 'journeys')[k] }));
+
+  const defined: { at: string; channel: AlertConfig; shown: string | undefined }[] = [];
+  /** Names of channels that have a problem of their own: using such a name is not a second mistake. */
+  const faulty = new Set<string>();
+  const define = (a: unknown, at: string, rawAlert: unknown) => {
+    const before = problems.length;
+    validateAlert(a, at, problems, warnings, rawAlert);
+    if (problems.length === before) defined.push({ at, channel: a as AlertConfig, shown: written((a as AlertConfig).name, isObject(rawAlert) ? rawAlert.name : undefined) });
+    else if (isObject(a) && !isEmpty(a.name)) faulty.add(sameName(a.name));
+  };
+
+  /** A natural slip in the short form: the address of a channel where its name, or the channel, belongs. */
+  const addressAsName = (at: string, shown: string | undefined) =>
+    `${at}: ${shown ? `"${shown}"` : 'this entry'} is an address or a token, not the name of a channel. Define the channel with "type:" and write this value under its own key ("webhookUrl:", "url:", "botToken:" or "smtp:")`;
+
+  // Anything but a list has always been ignored here, and a file that loads today has to keep loading.
+  const global = Array.isArray(data.alerts) ? (data.alerts as unknown[]) : [];
+  global.forEach((a, i) => {
+    const rawAlert = rawList(raw, 'alerts')[i];
+    if (typeof a === 'string' && looksSecret(a)) problems.push(addressAsName(`alerts[${i}]`, written(a, rawAlert)));
+    else if (typeof a === 'string') {
+      problems.push(`alerts[${i}]: "${written(a, rawAlert)}" is a name, not a channel. Channels are defined here with "type:"; a name can only be used under a site's or a journey's "alerts:"`);
+    } else define(a, `alerts[${i}]`, rawAlert);
+  });
+  if (isObject(data.settings) && !isEmpty(data.settings.alerts)) {
+    warnings.push('settings.alerts: ignored in this place. Move "alerts" out of settings, to the top level of the file (next to "sites:")');
+  }
+  const misplaced = 'this switch belongs to a site; write it under the site, next to its "journeys:"';
+  if (data.globalAlerts !== undefined) problems.push(`globalAlerts: ${misplaced}`);
+  if (isObject(data.settings) && data.settings.globalAlerts !== undefined) problems.push(`settings.globalAlerts: ${misplaced}`);
+
+  const references: { at: string; name: string; raw: unknown; use: (channel: AlertConfig) => void }[] = [];
+  /** Always ignored in this place: a file from before keeps loading, and its owner learns where the key works. */
+  const noLanguageHere = ({ where, owner }: AlertPlace, what: string) => {
+    if (!isEmpty(owner.language)) warnings.push(`${where}.language: ignored, a ${what} has no language of its own. Put "language:" on the alert channels whose readers need another language than settings.language`);
+  };
+  const checkList = ({ where, owner, raw: rawOwner }: AlertPlace) => {
+    if (isEmpty(owner.alerts)) {
+      delete owner.alerts;
+      return;
+    }
+    if (!Array.isArray(owner.alerts)) {
+      problems.push(`${where}.alerts: expected a list of channels (each with "type:") or of channel names, e.g. alerts: [Client A]`);
+      return;
+    }
+    const list = owner.alerts as unknown[];
+    list.forEach((a, i) => {
+      const at = `${where}.alerts[${i}]`;
+      const rawAlert = rawList(rawOwner, 'alerts')[i];
+      if (isObject(a) && !isTooDeep(a) && isEmpty(a.type) && !isEmpty(a.name)) {
+        const name = written(a.name, isObject(rawAlert) ? rawAlert.name : undefined);
+        problems.push(`${at}: "type:" is missing. To use a channel that is defined in another place, write only its name${name ? ` (- ${name})` : ''}; to define a channel here, add its "type:"`);
+      } else if (isObject(a) || Array.isArray(a)) define(a, at, rawAlert);
+      else if (isEmpty(a)) {
+        const variable = variableIn(rawAlert);
+        problems.push(variable ? `${at}: the environment variable ${variable} is not set` : `${at}: this entry is empty; write the name of a channel, or define one with "type:"`);
+      } else references.push({ at, name: String(a).trim(), raw: rawAlert, use: (channel) => (list[i] = channel) });
+    });
+  };
+
+  for (const site of sites) {
+    const { where, owner } = site;
+    const journeys = journeysOf(site);
+    checkList(site);
+    noLanguageHere(site, 'site');
+    for (const j of journeys) {
+      checkList(j);
+      noLanguageHere(j, 'journey');
+      if (j.owner.globalAlerts !== undefined) problems.push(`${j.where}.globalAlerts: this switch belongs to the site; move it up, next to "journeys:"`);
+    }
+    // More recipients is the safe side: only an explicit false leaves the global channels out.
+    const only = owner.globalAlerts;
+    if (isEmpty(only) || only === true || only === 'true') owner.globalAlerts = true;
+    else if (only === false || only === 'false') owner.globalAlerts = false;
+    else problems.push(`${where}.globalAlerts: use true or false`);
+    const active = journeys.filter((j) => j.owner.enabled !== false);
+    const untold = active.filter((j) => !(Array.isArray(j.owner.alerts) && j.owner.alerts.length));
+    if (owner.globalAlerts === false && owner.alerts === undefined && untold.length) {
+      const who = untold.length === active.length ? 'this site' : untold.map((j) => `${j.where} (${asText(j.owner.name ?? j.owner.preset)})`).join(', ');
+      problems.push(`${where}: "globalAlerts: false" leaves ${who} without an alert channel. List the site's own channels under "alerts:", or write "alerts: []" if it should really stay silent`);
+    }
+  }
+
+  const named = new Map<string, typeof defined>();
+  for (const d of defined) {
+    if (isEmpty(d.channel.name)) continue;
+    const key = sameName(d.channel.name);
+    const same = named.get(key) ?? [];
+    if (!same.some((x) => destinationKey(x.channel) === destinationKey(d.channel))) named.set(key, [...same, d]);
+  }
+  for (const [key, same] of named) {
+    // Two global channels could always share a name; that is only a problem once the name has to mean one of them.
+    if (same.length < 2 || (same.every((d) => d.at.startsWith('alerts[')) && !references.some((r) => sameName(r.name) === key))) continue;
+    problems.push(`${same[1]!.at}.name: two different channels are named ${same[0]!.shown ? `"${same[0]!.shown}"` : 'the same'} (${same[0]!.at} and ${same[1]!.at}); give them different names so that it is clear which one is meant`);
+  }
+  const known = [...named.values()].flatMap(([first]) => (first!.shown ? [`"${first!.shown}"`] : []));
+  for (const r of references) {
+    const found = named.get(sameName(r.name))?.[0];
+    if (found) r.use(found.channel);
+    else if (faulty.has(sameName(r.name))) continue;
+    else if (looksSecret(r.name)) problems.push(addressAsName(r.at, written(r.name, r.raw)));
+    else {
+      const variable = variableIn(r.raw);
+      const name = written(r.name, r.raw);
+      problems.push(
+        `${r.at}: ${variable ? `the value of "${name}" is not the name of a channel` : `no channel is named "${name}"`}` +
+          (known.length
+            ? `. Named channels: ${known.join(', ')}. Give the channel a "name:" where it is defined, or define it here with "type:"`
+            : ` (no channel has a "name:" yet). Add ${variable ? 'a "name:"' : `"name: ${name}"`} to the channel where it is defined, or define it here with "type:"`),
+      );
+    }
+  }
+  return global as AlertConfig[];
+}
+
+/** Without alerts (`--no-alerts`) the lists are dropped unread: their variables are often not set there. */
+function dropAlerts(data: Record<string, unknown>): void {
+  for (const site of Array.isArray(data.sites) ? data.sites : []) {
+    if (!isObject(site)) continue;
+    for (const owner of [site, ...(Array.isArray(site.journeys) ? site.journeys : [])]) {
+      if (!isObject(owner)) continue;
+      delete owner.alerts;
+      delete owner.globalAlerts;
+    }
+  }
+}
+
+/** Other spellings of `timezone`. Unknown keys are not refused, so these would be ignored without a word. */
+const TIMEZONE_SLIPS = ['timeZone', 'time_zone', 'tz'];
+
+const SETTINGS_KEYS = [...Object.keys(DEFAULT_SETTINGS), 'timezone', 'quietHours'];
+const KNOWN_KEYS = {
+  file: ['settings', 'alerts', 'maintenance', 'sites'],
+  settings: SETTINGS_KEYS,
+  site: ['name', 'url', 'journeys', 'headers', 'interval', 'alerts', 'globalAlerts', 'remindEvery', 'quietHours', 'timezone', 'maintenance'],
+  journey: ['name', 'preset', 'options', 'steps', 'stages', 'interval', 'retries', 'enabled', 'inbox', 'alerts', 'remindEvery'],
+  channel: ['type', 'name', 'language', 'botToken', 'chatId', 'webhookUrl', 'url', 'smtp', 'from', 'to'],
+  dashboard: ['host', 'port', 'password', 'publicUrl'],
+  report: ['brandName', 'brandUrl', 'poweredBy'],
+  browser: ['executablePath', 'headless'],
+  viewport: ['width', 'height'],
+  stage: ['name', 'steps'],
+  step: [...STEP_ACTIONS, 'name', 'timeout', 'optional'],
+};
+/** Keys in the wrong place that have a message of their own. */
+const EXPLAINED_KEYS: Partial<Record<string, string[]>> = {
+  file: ['globalAlerts', 'quietHours', 'timezone', 'remindEvery'],
+  settings: ['alerts', 'globalAlerts', 'maintenance', ...TIMEZONE_SLIPS],
+  site: ['language'],
+  journey: ['language', 'globalAlerts', 'quietHours', 'timezone', 'maintenance'],
+};
+
+/**
+ * Names every key that JourneyGuard does not know. Older versions ignored them without a word, so they stop
+ * nothing; but a slip in "globalAlerts" or "quietHours" decides who is told, and when. Reads the file as it was written.
+ */
+function warnUnknownKeys(raw: Record<string, unknown>, warnings: string[]): void {
+  const look = (value: unknown, kind: keyof typeof KNOWN_KEYS | 'options', where: string, known: string[]) => {
+    if (!isObject(value)) return;
+    for (const key of Object.keys(value)) {
+      // "x-..." is the usual name for a block that is only there to be repeated with a YAML anchor.
+      if (known.includes(key) || EXPLAINED_KEYS[kind]?.includes(key) || key.startsWith('x-')) continue;
+      const meant = closest(key, known);
+      const advice =
+        kind === 'journey' && PRESET_OPTIONS[String(value.preset)]?.includes(key)
+          ? 'write it under "options:"'
+          : meant
+            ? `did you mean "${meant}"?`
+            : kind === 'file' && SETTINGS_KEYS.includes(key)
+              ? 'write it under "settings:"'
+              : kind === 'channel' && KNOWN_KEYS.site.includes(key)
+                ? 'it is set per site or for all sites, not per channel'
+                : `known: ${known.join(', ')}`;
+      const shown = looksSecret(key) ? 'a key that looks like an address or a token' : key;
+      warnings.push(`${where}${shown}: ignored, there is no such setting here (${advice})`);
+    }
+  };
+  const lookIn = (value: unknown, kind: keyof typeof KNOWN_KEYS, where: string) => look(value, kind, where, KNOWN_KEYS[kind]);
+  const each = (list: unknown, visit: (value: unknown, i: number) => void) => (Array.isArray(list) ? list.forEach(visit) : undefined);
+  const channels = (owner: unknown, where: string) => each(isObject(owner) ? owner.alerts : undefined, (a, i) => lookIn(a, 'channel', `${where}alerts[${i}].`));
+  lookIn(raw, 'file', '');
+  lookIn(raw.settings, 'settings', 'settings.');
+  if (isObject(raw.settings)) for (const block of ['dashboard', 'report', 'browser', 'viewport'] as const) lookIn(raw.settings[block], block, `settings.${block}.`);
+  channels(raw, '');
+  each(raw.sites, (site, i) => {
+    lookIn(site, 'site', `sites[${i}].`);
+    channels(site, `sites[${i}].`);
+    each(isObject(site) ? site.journeys : undefined, (j, k) => {
+      const where = `sites[${i}].journeys[${k}].`;
+      lookIn(j, 'journey', where);
+      channels(j, where);
+      if (!isObject(j)) return;
+      // Not there when the preset is written as a variable.
+      const options = PRESET_OPTIONS[String(j.preset)];
+      if (options) look(j.options, 'options', `${where}options.`, options);
+      each(j.steps, (step, n) => lookIn(step, 'step', `${where}steps[${n}].`));
+      each(j.stages, (stage, s) => {
+        lookIn(stage, 'stage', `${where}stages[${s}].`);
+        each(isObject(stage) ? stage.steps : undefined, (step, n) => lookIn(step, 'step', `${where}stages[${s}].steps[${n}].`));
+      });
+    });
+  });
+}
+
+/** Several windows can leave as little time for checks as one that never ends, so they are looked at together, site by site. */
+function checkFreeTime(data: Record<string, unknown>, problems: string[], warnings: string[]): void {
+  const everywhere = (data.maintenance ?? []) as MaintenanceWindow[];
+  const look = (where: string, windows: MaintenanceWindow[], warn: boolean): number => {
+    const free = freeMinutes(windows);
+    if (!free) problems.push(`${where}: these windows leave no time in the week, so nothing would ever be checked; set "enabled: false" on the journeys instead`);
+    else if (free < FEW_FREE_MINUTES && warn) warnings.push(`${where}: these windows leave only ${hoursText(free)} a week for checks. At any other time nobody is told when something breaks`);
+    return free;
+  };
+  const free = look('maintenance', everywhere, true);
+  if (!free || !Array.isArray(data.sites)) return;
+  data.sites.forEach((site: unknown, i) => {
+    if (!isObject(site) || !site.maintenance) return;
+    // What the windows for every site leave is said once, not again for each site.
+    look(`sites[${i}].maintenance${everywhere.length ? ' (with the windows for every site)' : ''}`, [...everywhere, ...(site.maintenance as MaintenanceWindow[])], free >= FEW_FREE_MINUTES);
+  });
+}
+
+/**
+ * Checks when messages may be sent and when sites are checked (`timezone`, `quietHours`, `remindEvery`,
+ * `maintenance`) at every level, and puts the parsed values in their place. Returns the maintenance
+ * windows for every site.
+ */
+function validateTimes(data: Record<string, unknown>, settings: Settings, problems: string[], warnings: string[]): MaintenanceWindow[] {
+  // Older versions ignored a `timezone` without a word. A mistake in one stops the file only when the
+  // time zone decides something, so that a file from before keeps working.
+  const zoneProblems: string[] = [];
+  const read = <T>(owner: object, key: string, where: string, parse: (value: unknown) => T, list = problems): T | undefined => {
+    const values = owner as Record<string, unknown>;
+    let value: T | undefined;
+    try {
+      value = parse(values[key]);
+    } catch (e) {
+      list.push(`${where}.${key}: ${(e as Error).message}`);
+    }
+    if (value === undefined) delete values[key];
+    else values[key] = value;
+    return value;
+  };
+  const timeZone = (value: unknown): string | undefined => {
+    if (isEmpty(value)) return undefined;
+    const name = typeof value === 'string' ? value.trim() : value;
+    if (!isTimeZone(name)) throw new Error(`"${asText(value)}" is not a time zone name; use an IANA name such as Europe/Athens, Europe/Nicosia, Europe/Madrid or UTC`);
+    return name;
+  };
+
+  /** True when windows are written there, right or wrong: they need a time zone. */
+  const readWindows = (owner: Record<string, unknown>, where: string): boolean => {
+    if (isEmpty(owner.maintenance)) {
+      delete owner.maintenance;
+      return false;
+    }
+    if (!Array.isArray(owner.maintenance)) {
+      problems.push(`${where}: expected a list of windows, e.g. maintenance: [{ every: sunday, from: "03:00", to: "05:00" }]`);
+      return true;
+    }
+    owner.maintenance = (owner.maintenance as unknown[]).map((w, i) => {
+      try {
+        const window = parseWindow(w);
+        if (window.kind === 'weekly' && looksSwapped(window)) warnings.push(`${where}[${i}]: ${windowText(window)} is ${windowLength(window)} without checks each time (did you swap "from" and "to"?)`);
+        return window;
+      } catch (e) {
+        problems.push(`${where}[${i}]: ${(e as Error).message}`);
+        return w;
+      }
+    });
+    return (owner.maintenance as unknown[]).length > 0;
+  };
+
+  const readQuietHours = (owner: object, where: string) => {
+    const quiet = read(owner, 'quietHours', where, parseQuietHours);
+    if (quiet && looksSwappedQuiet(quiet)) warnings.push(`${where}.quietHours: ${quietRange(quiet)} holds the messages of the whole day, not those of the night (did you swap "from" and "to"?)`);
+    return quiet;
+  };
+
+  read(settings, 'timezone', 'settings', timeZone, zoneProblems);
+  const zoneIsFaulty = zoneProblems.length > 0;
+  if (!readQuietHours(settings, 'settings')) delete settings.quietHours;
+  // What the file says: in `settings` the default is already in place.
+  const written = isObject(data.settings) ? data.settings : {};
+  settings.remindEvery = read(written, 'remindEvery', 'settings', parseRemindEvery) ?? DEFAULT_SETTINGS.remindEvery;
+
+  const planned = readWindows(data, 'maintenance');
+  if (!isEmpty(written.maintenance)) problems.push('settings.maintenance: move "maintenance" out of settings, to the top level of the file (next to "sites:")');
+
+  let used = !!settings.quietHours || planned;
+  let needsZone = !!settings.quietHours && !settings.timezone;
+  const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  list(data.sites).forEach((site: unknown, i) => {
+    if (!isObject(site)) return;
+    const where = `sites[${i}]`;
+    const known = zoneProblems.length;
+    const hasZone = !!read(site, 'timezone', where, timeZone, zoneProblems) || zoneProblems.length > known;
+    const own = [!!readQuietHours(site, where), readWindows(site, `${where}.maintenance`)].includes(true);
+    used ||= own;
+    if ((own || planned) && !hasZone && !settings.timezone) needsZone = true;
+    read(site, 'remindEvery', where, parseRemindEvery);
+    list(site.journeys).forEach((j: unknown, k) => {
+      if (!isObject(j)) return;
+      read(j, 'remindEvery', `${where}.journeys[${k}]`, parseRemindEvery);
+      for (const key of ['quietHours', 'timezone']) {
+        if (j[key] !== undefined) (key === 'timezone' ? zoneProblems : problems).push(`${where}.journeys[${k}].${key}: this is set per site or under settings, not per journey`);
+      }
+      if (!isEmpty(j.maintenance)) problems.push(`${where}.journeys[${k}].maintenance: windows are set per site or at the top level, not per journey (to switch a journey off: "enabled: false")`);
+    });
+  });
+  if (!problems.some((p) => p.includes('maintenance'))) checkFreeTime(data, problems, warnings);
+  for (const key of ['quietHours', 'timezone', 'remindEvery']) {
+    if (data[key] !== undefined) (key === 'timezone' ? zoneProblems : problems).push(`${key}: write it under "settings:" (for every site) or under a site`);
+  }
+
+  if (used || problems.some((p) => /quietHours|maintenance/.test(p))) problems.push(...zoneProblems);
+  else warnings.push(...zoneProblems.map((p) => `${p} (ignored: no quiet hours or maintenance windows are set)`));
+
+  const slip = TIMEZONE_SLIPS.find((k) => k in settings);
+  if (needsZone && !zoneIsFaulty) {
+    problems.push(
+      slip
+        ? `settings.${slip}: write this key as "timezone" (all lower-case)`
+        : 'settings.timezone: required when quietHours or maintenance is used, e.g. timezone: Europe/Athens (the clock of a server is often on UTC, so JourneyGuard does not guess)',
+    );
+  } else if (slip) warnings.push(`settings.${slip}: ignored. Write this key as "timezone" (all lower-case)`);
+  return planned ? (data.maintenance as MaintenanceWindow[]) : [];
 }
 
 /** Validates and normalises a parsed config object. Throws ConfigError listing every problem. */
 export interface LoadOptions {
-  /** Ignore the alerts section entirely (e.g. `run --no-alerts` in CI, where alert secrets are absent). */
+  /** Ignore the alerts at every level (e.g. `run --no-alerts` in CI, where alert secrets are absent). */
   skipAlerts?: boolean;
 }
 
@@ -284,7 +677,7 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
       problems.push(`settings.${key}: ${(e as Error).message}`);
     }
   }
-  if (!['en', 'el', 'es'].includes(settings.language)) problems.push('settings.language: use "en", "el" or "es"');
+  if (!LANGUAGES.includes(settings.language)) problems.push('settings.language: use "en", "el" or "es"');
   if (typeof settings.retries !== 'number' || settings.retries < 0 || settings.retries > 5) {
     problems.push('settings.retries: must be a number between 0 and 5');
   }
@@ -322,9 +715,11 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
     problems.push('settings.report.brandUrl: must start with http:// or https://');
   }
 
-  const alerts = !options.skipAlerts && Array.isArray(data.alerts) ? (data.alerts as unknown[]) : [];
-  const rawAlerts = Array.isArray(raw.alerts) ? (raw.alerts as unknown[]) : [];
-  alerts.forEach((a, i) => validateAlert(a, `alerts[${i}]`, problems, rawAlerts[i]));
+  const maintenance = validateTimes(data, settings, problems, warnings);
+
+  let alerts: AlertConfig[] = [];
+  if (options.skipAlerts) dropAlerts(data);
+  else alerts = validateAlerts(data, raw, problems, warnings);
 
   if (!Array.isArray(data.sites) || data.sites.length === 0) {
     problems.push('sites: add at least one site, e.g. sites: [{ name: My shop, url: https://example.com, journeys: [{ preset: website }] }]');
@@ -358,16 +753,29 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
   }
 
   if (problems.length) throw new ConfigError(problems);
+  warnUnknownKeys(raw, warnings);
 
   return {
     settings,
     warnings,
-    alerts: alerts as AlertConfig[],
+    alerts,
+    maintenance,
     sites: (data.sites as SiteConfig[]).map((s) => ({
       ...s,
       journeys: s.journeys.map((j: JourneyConfig) => ({ ...j, steps: j.steps as Step[] | undefined })),
     })),
   };
+}
+
+/**
+ * What the YAML parser says and where, without the piece of the file that it quotes: there may be a password in it.
+ * For an alias that names nothing (a value that begins with "*") it knows no place.
+ */
+function yamlProblem(e: Error & { linePos?: [{ line: number; col: number }, ...unknown[]] }, text: string): string {
+  const [what, quoted] = e.message.split('\n')[0]!.replace(/ at line \d+, column \d+:?$/, '').split(/(?<=\S): (.*)/) as [string, string?];
+  const found = quoted ? text.indexOf(`*${quoted}`) : -1;
+  const line = e.linePos?.[0].line ?? (found < 0 ? undefined : text.slice(0, found).split('\n').length);
+  return line ? `${what} at line ${line}${e.linePos ? `, column ${e.linePos[0].col}` : ''}` : what;
 }
 
 export async function loadConfig(file: string, env: NodeJS.ProcessEnv = process.env, options: LoadOptions = {}): Promise<Config> {
@@ -384,14 +792,18 @@ export async function loadConfig(file: string, env: NodeJS.ProcessEnv = process.
   } catch {
     throw new ConfigError([`cannot read ${abs} — create one with: journeyguard init https://your-site.com`]);
   }
+  const doc = parseDocument(text);
   let raw: unknown;
   try {
-    raw = parse(text);
+    if (doc.errors[0]) throw doc.errors[0];
+    raw = doc.toJS();
   } catch (e) {
-    throw new ConfigError([`YAML syntax error in ${abs}: ${(e as Error).message}`]);
+    // The parser names the place where it gave up, in its own words. The mistake is often the line below.
+    throw new ConfigError([`YAML syntax error in ${abs}: ${yamlProblem(e as Error, text)}\n    Usually a line there, or just before or after it, starts too far to the left or to the right.`]);
   }
   const config = normalizeConfig(raw, env, options);
   config.path = abs;
+  config.warnings!.unshift(...doc.warnings.map((w) => `YAML: ${yamlProblem(w, text)}`));
   // JOURNEYGUARD_DATA_DIR wins (Docker volumes); relative paths resolve next to the config file.
   config.settings.dataDir = env.JOURNEYGUARD_DATA_DIR
     ? path.resolve(env.JOURNEYGUARD_DATA_DIR)

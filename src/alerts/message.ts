@@ -1,9 +1,11 @@
 import type { Language, PaymentMethod, RunResult } from '../types.js';
 import type { RememberedMethod } from '../payments.js';
-import { dateTime, localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
-import { escapeHtml, formatDuration } from '../util.js';
+import { clockTime, dateTime, humanDuration, localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
+import type { QuietOutage } from '../store.js';
+import { wallMinutes } from '../timewindow.js';
+import { escapeHtml } from '../util.js';
 
-export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started' | 'payment-change';
+export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started' | 'payment-change' | 'reminder' | 'worse';
 
 export interface AlertMessage {
   kind: AlertKind;
@@ -17,6 +19,8 @@ export interface AlertMessage {
   link?: string;
   /** Absolute path of the failure screenshot, attached where the channel supports files. */
   screenshotPath?: string;
+  /** The outage this message tells about began and ended while quiet hours held the alerts. */
+  quietOutage?: true;
   run: RunResult;
 }
 
@@ -27,17 +31,50 @@ export interface PaymentNews {
   offered: (PaymentMethod & { isNew: boolean })[];
 }
 
-export function buildMessage(
-  run: RunResult,
-  kind: AlertKind,
-  lang: Language,
-  opts: { downForMs?: number; publicUrl?: string; screenshotPath?: string; closesAlert?: boolean; loginBack?: boolean; payments?: PaymentNews } = {},
-): AlertMessage {
-  const icon = kind === 'recovery' || kind === 'monitor-recovered' ? '✅' : kind === 'test' ? '🔔' : kind === 'monitor' ? '⚠️' : '❌';
+export interface MessageOptions {
+  downForMs?: number;
+  /** When the outage began, for a failure alert that comes later than that. */
+  since?: string;
+  /** The stages the owner was already told about, for "it got worse". */
+  toldStages?: string[];
+  quietOutage?: QuietOutage & { inQuietHours: boolean };
+  /** The time zone for the times in the text; the server's own without it. */
+  timezone?: string;
+  publicUrl?: string;
+  screenshotPath?: string;
+  closesAlert?: boolean;
+  loginBack?: boolean;
+  payments?: PaymentNews;
+}
+
+/** Whether the clocks changed in between: "from 03:45 to 03:00" makes no sense without the time zone. */
+function clocksChanged({ from, to }: QuietOutage, timezone: string): boolean {
+  const [a, b] = [Date.parse(from), Date.parse(to)];
+  const passed = Math.floor(b / 60_000) - Math.floor(a / 60_000);
+  return (passed - (wallMinutes(b, timezone) - wallMinutes(a, timezone))) % 1440 !== 0;
+}
+
+/** "«Shop checkout» did not work from 02:00 to 03:10, during your quiet hours." */
+function quietOutageFacts(run: RunResult, lang: Language, outage: NonNullable<MessageOptions['quietOutage']>, timezone?: string): string {
+  // Times alone are clear only for the night that has just ended.
+  const lastNight = outage.inQuietHours && Date.parse(run.startedAt) - Date.parse(outage.from) < 86_400_000 && !(timezone && clocksChanged(outage, timezone));
+  const when = (iso: string) => (lastNight ? clockTime(iso, lang, timezone) : dateTime(iso, lang, timezone));
+  const values: Record<string, string> = { journey: run.journeyName, from: when(outage.from), to: when(outage.to), count: String(outage.count) };
+  const what = t(lang, `${outage.count > 1 ? 'quietOutages' : 'quietOutage'}${lastNight ? '' : 'Dates'}`).replace(/\{(\w+)\}/g, (_, key: string) => values[key]!);
+  return `${what}${outage.inQuietHours ? t(lang, 'duringQuietHours') : ''}.`;
+}
+
+export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, opts: MessageOptions = {}): AlertMessage {
+  const icon = kind === 'recovery' || kind === 'monitor-recovered' ? '✅' : kind === 'reminder' ? '⏰' : kind === 'test' ? '🔔' : kind === 'monitor' ? '⚠️' : '❌';
   // A login shop whose checkout page loads again and asks for a login was not seen "working again":
   // nobody looked behind the login. Its closing message says what was seen and no more.
   const loginBack = kind === 'recovery' && opts.loginBack === true;
-  const what = (loginBack ? t(lang, 'loginBack') : kind === 'recovery' ? t(lang, 'journeyRecovered') : t(lang, 'journeyFailed')).replace('{journey}', run.journeyName);
+  const downFor = opts.downForMs ? humanDuration(opts.downForMs, lang) : undefined;
+  const headline = loginBack ? 'loginBack' : kind === 'recovery' ? 'journeyRecovered' : kind === 'reminder' ? 'stillFailing' : kind === 'worse' ? 'gotWorse' : 'journeyFailed';
+  const pastOutage = opts.quietOutage && quietOutageFacts(run, lang, opts.quietOutage, opts.timezone);
+  const what = pastOutage && kind === 'recovery'
+    ? `${pastOutage} ${t(lang, loginBack ? 'quietOutageLoginBack' : 'quietOutageOver')}`
+    : `${t(lang, headline).replace('{journey}', () => run.journeyName)}${kind === 'reminder' && downFor ? ` (${downFor})` : ''}`;
   const title =
     kind === 'monitor'
       ? `${icon} ${t(lang, 'monitorDown')}`
@@ -71,7 +108,7 @@ export function buildMessage(
     const { gone, names, offered } = opts.payments;
     const title2 = `⚠️ ${run.siteName}: ${t(lang, gone.length > 1 ? 'paymentsGone' : 'paymentGone').replace('{methods}', () => names.map((n) => `«${n}»`).join(', '))}`;
     const seen = gone.map((g, i) =>
-      t(lang, 'paymentLastSeen').replace(/\{(\w+)\}/g, (_, k) => ({ method: names[i], runs: g.runs, date: dateTime(g.lastSeen, lang), missing: g.missing })[k as string] + ''),
+      t(lang, 'paymentLastSeen').replace(/\{(\w+)\}/g, (_, k) => ({ method: names[i], runs: g.runs, date: dateTime(g.lastSeen, lang, opts.timezone), missing: g.missing })[k as string] + ''),
     );
     const now = `${t(lang, 'paymentsOffered')}: ${offered.map((o) => (o.isNew ? `${o.label} (${t(lang, 'paymentNew')})` : o.label)).join(', ')}`;
     const detail = [[...seen, now].join('\n'), t(lang, 'paymentReadings'), t(lang, 'paymentNotice')].join('\n\n');
@@ -131,32 +168,43 @@ export function buildMessage(
     }
   }
   const hint = run.hints[0];
+  // What the owner has to know before the list of stages: that this is not a new problem, or since when it is one.
+  const intro: string[] = [];
+  if (kind === 'reminder') intro.push(`${t(lang, 'reminderIntro')}${downFor ? ` ${t(lang, 'notWorkingFor').replace('{time}', downFor)}` : ''}`);
+  if (kind === 'failure' && opts.since) intro.push(t(lang, 'notWorkingSince').replace('{date}', dateTime(opts.since, lang, opts.timezone)));
+  if (kind === 'worse') intro.push(`${t(lang, 'nowAlsoFailing')}: ${run.failedStage ?? ''}. ${t(lang, 'reportedEarlier')}: ${(opts.toldStages ?? []).join(', ')}.`);
+  // A failure alert is the only message about the night: it also names the outages that were over before this one.
+  if (pastOutage) intro.push(kind === 'failure' ? `${pastOutage} ${t(lang, 'quietOutageBefore')}` : t(lang, 'quietOutageDetail'));
+  const showsDowntime = kind === 'recovery' && !!downFor;
 
-  const lines = [title, run.siteUrl, '', ...stageLines];
+  const lines = [title, run.siteUrl, ''];
+  if (intro.length) lines.push(...intro, '');
+  lines.push(...stageLines);
   if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${localizeError(failed.error ?? '', lang)}`);
   if (notes.length) lines.push('', ...notes);
   if (hint && kind !== 'recovery') lines.push('', `${t(lang, 'likelyCause')}: ${hint.title}`, hint.detail);
   if (loginBack) lines.push('', t(lang, 'loginBackDetail'));
-  if (kind === 'recovery' && opts.downForMs) lines.push('', `${t(lang, 'downtime')}: ${formatDuration(opts.downForMs)}`);
+  if (showsDowntime) lines.push('', `${t(lang, 'downtime')}: ${downFor}`);
+  if (kind === 'reminder') lines.push('', t(lang, 'reminderStops'));
   if (link) lines.push('', link);
 
-  const tg = [
-    `<b>${escapeHtml(title)}</b>`,
-    escapeHtml(run.siteUrl),
-    '',
-    ...stageLines.map(escapeHtml),
-  ];
+  const tg = [`<b>${escapeHtml(title)}</b>`, escapeHtml(run.siteUrl), ''];
+  if (intro.length) tg.push(...intro.map(escapeHtml), '');
+  tg.push(...stageLines.map(escapeHtml));
   if (failed) tg.push('', `<b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}`, `<code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code>`);
   if (notes.length) tg.push('', ...notes.map(escapeHtml));
   if (hint && kind !== 'recovery') tg.push('', `<b>${escapeHtml(t(lang, 'likelyCause'))}:</b> ${escapeHtml(hint.title)}`, `<i>${escapeHtml(hint.detail)}</i>`);
   if (loginBack) tg.push('', escapeHtml(t(lang, 'loginBackDetail')));
-  if (kind === 'recovery' && opts.downForMs) tg.push('', `${escapeHtml(t(lang, 'downtime'))}: ${formatDuration(opts.downForMs)}`);
+  if (showsDowntime) tg.push('', escapeHtml(`${t(lang, 'downtime')}: ${downFor}`));
+  if (kind === 'reminder') tg.push('', `<i>${escapeHtml(t(lang, 'reminderStops'))}</i>`);
   if (link) tg.push('', `<a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'dashboard'))}</a>`);
 
+  const showsFault = kind === 'failure' || kind === 'reminder' || kind === 'worse';
   const color = kind === 'recovery' ? '#15803d' : kind === 'test' ? '#2563eb' : '#b91c1c';
   const emailHtml = `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;max-width:640px">
 <h2 style="color:${color};margin:0 0 4px">${escapeHtml(title)}</h2>
 <p style="margin:0 0 16px;color:#555"><a href="${escapeHtml(run.siteUrl)}">${escapeHtml(run.siteUrl)}</a></p>
+${intro.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}
 <table style="border-collapse:collapse;width:100%">${run.stages
     .map(
       (s) =>
@@ -167,7 +215,9 @@ ${failed ? `<p><b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.na
 ${loginBack ? `<p>${escapeHtml(t(lang, 'loginBackDetail'))}</p>` : ''}
 ${notes.map((n) => `<p>${escapeHtml(n)}</p>`).join('')}
 ${hint && kind !== 'recovery' ? `<p style="background:#fff7ed;border-left:4px solid #f59e0b;padding:10px 12px"><b>${escapeHtml(hint.title)}</b><br>${escapeHtml(hint.detail)}</p>` : ''}
-${opts.screenshotPath && kind === 'failure' ? '<p><img src="cid:failure-screenshot" alt="Screenshot" style="max-width:100%;border:1px solid #ddd"></p>' : ''}
+${showsDowntime ? `<p>${escapeHtml(`${t(lang, 'downtime')}: ${downFor}`)}</p>` : ''}
+${kind === 'reminder' ? `<p>${escapeHtml(t(lang, 'reminderStops'))}</p>` : ''}
+${opts.screenshotPath && showsFault ? '<p><img src="cid:failure-screenshot" alt="Screenshot" style="max-width:100%;border:1px solid #ddd"></p>' : ''}
 ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'openDashboard'))}</a></p>` : ''}
 <p style="color:#888;font-size:12px">JourneyGuard</p></body></html>`;
 
@@ -178,7 +228,8 @@ ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(t(lang, 'openDashboard')
     telegramHtml: tg.join('\n'),
     emailHtml,
     link,
-    screenshotPath: kind === 'failure' ? opts.screenshotPath : undefined,
+    screenshotPath: showsFault ? opts.screenshotPath : undefined,
+    quietOutage: opts.quietOutage && kind === 'recovery' ? true : undefined,
     run,
   };
 }

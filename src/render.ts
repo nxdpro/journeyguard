@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Language, RunResult, StageStatus } from './types.js';
-import { dateTime, localizeError, localizeMailboxReason, statusLabel, t } from './i18n.js';
+import type { ActivePause } from './pause.js';
+import { dateTime, localizeError, localizeMailboxReason, shortDateTime, statusLabel, t } from './i18n.js';
 import { escapeHtml as h, formatDuration } from './util.js';
 
 const CSS = readFileSync(fileURLToPath(new URL('./dashboard/styles.css', import.meta.url)), 'utf8');
@@ -18,8 +19,18 @@ export interface JourneyView {
   latest?: RunResult;
   history: { status: RunResult['status']; startedAt: string; id: string }[];
   nextRunAt?: number;
+  /** Channels that refused the last message about this journey. */
+  undelivered?: string[];
+  /** Quiet hours hold a message about this journey until then. */
+  waiting?: string;
+  /** The owner switched the global channels off and gave this journey no other: its problems show only here. */
+  silent?: boolean;
   /** Payment methods that disappeared in the last days. */
   paymentNotes?: { name: string; at: string; back: boolean }[];
+  /** The site is not checked now: a maintenance window, or `journeyguard pause`. */
+  paused?: ActivePause;
+  /** For the times in the notes; the server's own without it. */
+  timezone?: string;
 }
 
 export interface RenderOptions {
@@ -27,6 +38,8 @@ export interface RenderOptions {
   /** Returns the image src for a run artifact (URL for the dashboard, data: URI for reports). */
   artifactSrc: (run: RunResult, file: string) => string | undefined;
   runButton?: boolean;
+  /** Say which channels were not reached, and what is silent or paused. For the dashboard only: a report may go to a client. */
+  alertNotes?: boolean;
 }
 
 const INFO_LABELS: Record<string, [string, string, string, (v: string | number | boolean, lang: Language) => string]> = {
@@ -69,11 +82,6 @@ function pill(status: StageStatus | 'none', lang: Language): string {
   return `<span class="pill s-${status}">${h(label)}</span>`;
 }
 
-/** A date and time as people in that language write it. */
-function when(iso: string, lang: Language): string {
-  return new Date(iso).toLocaleString(lang === 'el' ? 'el-GR' : lang === 'es' ? 'es-ES' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-}
-
 function timeAgo(iso: string, lang: Language): string {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   if (s < 5) return t(lang, 'justNow');
@@ -108,10 +116,14 @@ export function renderJourney(v: JourneyView, opts: RenderOptions): string {
   const run = v.latest;
   const status: StageStatus | 'none' = run?.status ?? 'none';
   const head = `<div class="journey-head"><h3>${h(v.journeyName)}</h3>${pill(status, opts.lang)}<span class="spacer"></span>${
-    run ? `<span class="small muted" title="${h(when(run.startedAt, opts.lang))}">${h(t(opts.lang, 'lastRun'))}: ${h(timeAgo(run.startedAt, opts.lang))} · ${h(formatDuration(run.durationMs))}</span>` : ''
+    run ? `<span class="small muted" title="${h(shortDateTime(run.startedAt, opts.lang))}">${h(t(opts.lang, 'lastRun'))}: ${h(timeAgo(run.startedAt, opts.lang))} · ${h(formatDuration(run.durationMs))}</span>` : ''
   }${opts.runButton ? `<button class="btn" data-run="${h(v.siteId)}/${h(v.journeyId)}" data-running="${h(t(opts.lang, 'running'))}" data-queued="${h(t(opts.lang, 'queued'))}">${h(t(opts.lang, 'runNow'))}</button>` : ''}</div>`;
 
-  if (!run) return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}<p class="small muted">${h(t(opts.lang, 'noRuns'))}</p></div>`;
+  const note = opts.alertNotes
+    ? `${v.undelivered ? `<p class="small alert-note">${h(t(opts.lang, 'undelivered'))}: ${h(v.undelivered.join(', '))}</p>` : ''}${v.waiting ? `<p class="small muted">${h(t(opts.lang, 'messageWaiting').replace('{date}', dateTime(v.waiting, opts.lang, v.timezone)))}</p>` : ''}${v.silent ? `<p class="small muted">${h(t(opts.lang, 'journeySilent'))}</p>` : ''}`
+    : '';
+
+  if (!run) return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}${note}<p class="small muted">${h(t(opts.lang, 'noRuns'))}</p></div>`;
 
   const stages = `<div class="stages">${run.stages
     .map(
@@ -130,7 +142,7 @@ export function renderJourney(v: JourneyView, opts: RenderOptions): string {
     problem = run.hints.map((x) => `<div class="hint ${x.severity}"><b>${h(x.title)}</b>${h(x.detail)}</div>`).join('');
   }
   const payments = (v.paymentNotes ?? [])
-    .map((n) => `<div class="hint info"><b>${h(t(opts.lang, n.back ? 'paymentBack' : 'paymentGone').replace('{methods}', () => `«${n.name}»`))}</b>${h(t(opts.lang, 'paymentNoticed').replace('{date}', dateTime(n.at, opts.lang)))}${n.back ? '' : ` ${h(t(opts.lang, 'paymentReadings'))}`}</div>`)
+    .map((n) => `<div class="hint info"><b>${h(t(opts.lang, n.back ? 'paymentBack' : 'paymentGone').replace('{methods}', () => `«${n.name}»`))}</b>${h(t(opts.lang, 'paymentNoticed').replace('{date}', dateTime(n.at, opts.lang, v.timezone)))}${n.back ? '' : ` ${h(t(opts.lang, 'paymentReadings'))}`}</div>`)
     .join('');
   const notes = run.stages.filter((s) => s.status !== 'failed' && s.reason).map((s) => `<li><b>${h(s.name)}:</b> ${h(localizeError(s.reason!, opts.lang))}</li>`);
   const notesHtml = notes.length ? `<details><summary>${h(t(opts.lang, 'discovered'))}</summary><ul class="small">${notes.join('')}</ul></details>` : '';
@@ -144,11 +156,17 @@ export function renderJourney(v: JourneyView, opts: RenderOptions): string {
     ? `<div class="history" aria-label="${h(t(opts.lang, 'history'))}">${v.history
         .slice(0, 60)
         .reverse()
-        .map((r) => `<span class="${r.status}" title="${h(when(r.startedAt, opts.lang))} · ${h(statusLabel(opts.lang, r.status))}"></span>`)
+        .map((r) => `<span class="${r.status}" title="${h(shortDateTime(r.startedAt, opts.lang))} · ${h(statusLabel(opts.lang, r.status))}"></span>`)
         .join('')}</div>`
     : '';
 
-  return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}${stages}${problem}${payments}${info}${history}${renderEvidence(run, opts)}${notesHtml}</div>`;
+  return `<div class="journey" id="${h(v.siteId)}/${h(v.journeyId)}">${head}${note}${stages}${problem}${payments}${info}${history}${renderEvidence(run, opts)}${notesHtml}</div>`;
+}
+
+function pauseText(pause: ActivePause, timezone: string | undefined, { lang, runButton }: RenderOptions): string {
+  const words: Record<string, string> = { date: dateTime(new Date(pause.until).toISOString(), lang, timezone), name: pause.name ? ` «${pause.name}»` : '' };
+  const text = t(lang, pause.reason === 'window' ? 'pausedByWindow' : 'pausedByCommand').replace(/\{(\w+)\}/g, (_, k: string) => words[k]!);
+  return runButton ? `${text} ${t(lang, 'pausedRunNow')}` : text;
 }
 
 export function renderSites(views: JourneyView[], opts: RenderOptions): string {
@@ -157,7 +175,14 @@ export function renderSites(views: JourneyView[], opts: RenderOptions): string {
   return [...bySite.values()]
     .map((list) => {
       const first = list[0]!;
-      return `<section class="site"><div class="site-head"><h2>${h(first.siteName)}</h2><a class="small" href="${h(first.siteUrl)}" rel="noopener" target="_blank">${h(first.siteUrl)}</a></div>${list
+      // Said once for the whole site when none of its journeys tells anybody.
+      const silent = list.every((v) => v.silent);
+      const journeys = silent ? list.map((v) => ({ ...v, silent: undefined })) : list;
+      const note = silent && opts.alertNotes ? `<span class="small muted">${h(t(opts.lang, 'siteSilent'))}</span>` : '';
+      const pause = opts.alertNotes ? first.paused : undefined;
+      const pill = pause ? `<span class="pill s-none">${h(t(opts.lang, 'paused'))}</span>` : '';
+      const until = pause ? `<p class="small muted site-note">${h(pauseText(pause, first.timezone, opts))}</p>` : '';
+      return `<section class="site"><div class="site-head"><h2>${h(first.siteName)}</h2>${pill}<a class="small" href="${h(first.siteUrl)}" rel="noopener" target="_blank">${h(first.siteUrl)}</a>${note}${until}</div>${journeys
         .map((v) => renderJourney(v, opts))
         .join('')}</section>`;
     })

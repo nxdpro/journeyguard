@@ -3,6 +3,24 @@ import path from 'node:path';
 import type { PaymentMemory } from './payments.js';
 import type { Language, ResolvedJourney, ResolvedSite, RunResult, RunStatus } from './types.js';
 
+/** Outages that began, and were seen to be over, while quiet hours kept their alerts back. */
+export interface QuietOutage {
+  /** The first check that failed. */
+  from: string;
+  /** The first check that saw it working again after the last of them. */
+  to: string;
+  count: number;
+  /** The furthest stage that failed: "it works now" is only said by a run that saw it working. */
+  stage?: string;
+}
+
+/**
+ * Messages that carry the same news wait as one. 'failure' is an outage the owner does not know about,
+ * whether it goes on (R1) or is over (R11); 'reminder' is news about one the owner knows (R9 and R10).
+ */
+export type HeldKind = 'failure' | 'recovery' | 'reminder' | 'login-started' | 'untested' | 'payment-change';
+export type HeldMessages = Partial<Record<HeldKind, string>>;
+
 export interface JourneyState {
   status: RunStatus;
   since: string;
@@ -21,7 +39,33 @@ export interface JourneyState {
    * a login shop.
    */
   guestPassed?: string[];
-  /** The report language of the stage names stored here (`failedStage`, `loginStage`, `guestPassed`). */
+  /** The runs whose failure alert, and whose last message about the same outage (a reminder, "it got worse"), were delivered. */
+  alertedAt?: string;
+  remindedAt?: string;
+  /** The stages the owner was told about in this outage, in that order. */
+  toldStages?: string[];
+  /** The first run that saw the alerted outage over, while the message that says so has not been delivered. */
+  recoveredAt?: string;
+  /**
+   * R13: the journey failed again (`since`) after it had been seen repaired (`repairedAt`), and the alert about
+   * that has not been delivered. Until it is, the open alert and everything above are about the first outage.
+   */
+  brokeAgain?: { repairedAt: string; since: string };
+  /**
+   * The messages that quiet hours kept back, each with the end of the quiet period that held it first.
+   * An entry stays until its message was delivered or is no longer due (stillWaiting()), so a message
+   * is never held twice; the journey is checked again at that time, whatever its interval (checkAgainAt()).
+   */
+  held?: HeldMessages;
+  /** Outages that are over and whose failure alert was held until then: the owner has not been told about them. */
+  quietOutage?: QuietOutage;
+  /**
+   * The messages that checks by hand called for while the site was paused, and that were not sent: the
+   * journey is checked again as soon as the pause or the window is over (checkAgainAt()). Like `held`, an
+   * entry stays when a later check by hand cannot tell (stillWaiting()).
+   */
+  checkAfterPause?: HeldKind[];
+  /** The report language of the stage names stored here (`failedStage`, `toldStages`, `loginStage`, `guestPassed`, `quietOutage`). */
   lang?: Language;
   /**
    * The "login shop" mark: the stage that is known to ask customers to log in first. Set without a
@@ -40,6 +84,8 @@ export interface JourneyState {
   loginReachedAt?: string;
   /** Whether the owner was already told that this journey cannot be tested, for the current stretch of runs stopped by something other than a checkout login. */
   untestedAlerted?: boolean;
+  /** Labels of the channels that refused the last message about this journey. Gone once a message reached them all. */
+  undelivered?: string[];
   /** The payment methods the checks have seen, to notice when one disappears. */
   payments?: PaymentMemory;
 }
@@ -63,6 +109,11 @@ export class Store {
     await mkdir(dir, { recursive: true });
     await writeJsonAtomic(path.join(dir, 'run.json'), run);
     await this.prune(run.siteId, run.journeyId, keep);
+  }
+
+  /** Deletes what a run that does not count has written so far. */
+  async dropRun(run: RunResult): Promise<void> {
+    await rm(path.join(this.runsDir(run.siteId, run.journeyId), run.id), { recursive: true, force: true });
   }
 
   private async runIds(siteId: string, journeyId: string): Promise<string[]> {
@@ -123,7 +174,7 @@ export class Store {
   }
 }
 
-async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
+export async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`;
   await writeFile(tmp, JSON.stringify(data, null, 2));
   await rename(tmp, file);

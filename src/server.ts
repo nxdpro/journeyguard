@@ -93,7 +93,7 @@ export function createServer(deps: ServerDeps): http.Server {
   const brand = escapeHtml(settings.report.brandName ?? 'JourneyGuard');
   const renderApp = (v: JourneyView[]) =>
     v.length
-      ? renderSites(v, { lang, runButton: !!engine, artifactSrc: (run, file) => `artifacts/${run.siteId}/${run.journeyId}/${run.id}/${file}` })
+      ? renderSites(v, { lang, runButton: !!engine, alertNotes: true, artifactSrc: (run, file) => `artifacts/${run.siteId}/${run.journeyId}/${run.id}/${file}` })
       : `<div class="empty">${t(lang, 'noRuns')}</div>`;
 
   return http.createServer(async (req, res) => {
@@ -148,7 +148,7 @@ export function createServer(deps: ServerDeps): http.Server {
         const target = findJourney(parts[2], parts[3]);
         if (!engine || !target) return json(res, 404, { error: 'not found' });
         if (engine.isPending(target.site.id, target.journey.id)) return json(res, 409, { error: 'already running' });
-        const [run] = await engine.run([target]);
+        const [run] = await engine.run([target], { manual: true });
         return json(res, 200, { status: run?.status ?? 'error', id: run?.id });
       }
 

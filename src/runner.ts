@@ -18,6 +18,7 @@ import type {
 import { assertNotBlocked, describeStep, executeStep, NotTestedError, StepError } from './steps.js';
 import { guardScript, orderRequestReason, SafetyError } from './safety.js';
 import { diagnose } from './diagnose.js';
+import { NOT_REACHED } from './i18n.js';
 import { parseDuration, redact, slugify, truncate } from './util.js';
 
 export interface RunOptions {
@@ -284,13 +285,13 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
       failedStage = stage.name;
       evidence = await captureEvidence(page, dir, consoleErrors, failedRequests, lastStatus);
       blocked = {
-        reason: settings.language === 'el' ? `Δεν εκτελέστηκε, γιατί απέτυχε το βήμα «${stage.name}»` : settings.language === 'es' ? `No se ejecutó porque falló el paso «${stage.name}»` : `Not reached: "${stage.name}" failed`,
+        reason: NOT_REACHED.failed[settings.language](stage.name),
         status: 'failed',
       };
     } else if (stageNotTested) {
       runtimeNotTested = true;
       blocked = {
-        reason: settings.language === 'el' ? `Δεν εκτελέστηκε, γιατί δεν ελέγχθηκε το βήμα «${stage.name}»` : settings.language === 'es' ? `No se ejecutó porque no se pudo comprobar el paso «${stage.name}»` : `Not reached: "${stage.name}" could not be tested`,
+        reason: NOT_REACHED.untested[settings.language](stage.name),
         status: 'not_tested',
       };
     }

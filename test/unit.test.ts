@@ -329,7 +329,7 @@ test('alert messages carry the failed stage and the likely cause', () => {
   assert.doesNotMatch(msg.telegramHtml, /<script/);
   const recovery = buildMessage(fakeRun({ status: 'passed' }), 'recovery', 'el', { downForMs: 600_000 });
   assert.match(recovery.title, /λειτουργεί ξανά/);
-  assert.match(recovery.text, /Διάρκεια βλάβης: 10m/);
+  assert.match(recovery.text, /Διάρκεια βλάβης: 10 λεπτά/);
 });
 
 test('Greek reports translate common step errors and keep unknown ones', () => {

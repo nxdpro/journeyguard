@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import type { ResolvedSite, RunResult, Settings } from './types.js';
 import { paymentNotes } from './payments.js';
+import { activePause, readPauses } from './pause.js';
 import { stateKey, type JourneyState, type Store } from './store.js';
 import { LOGO_SVG, page, renderSites, summaryPills, type JourneyView } from './render.js';
-import { t } from './i18n.js';
+import { shortDateTime, t } from './i18n.js';
+import { channelLabel } from './alerts/routing.js';
 import { escapeHtml as h } from './util.js';
 
 export async function buildViews(
@@ -13,9 +15,18 @@ export async function buildViews(
 ): Promise<JourneyView[]> {
   const views: JourneyView[] = [];
   const state = await store.readState();
+  const { entries } = await readPauses(store.dataDir);
   for (const site of sites) {
+    const paused = activePause(site, entries, Date.now());
     for (const journey of site.journeys) {
       const runs = await store.listRuns(site.id, journey.id, 60);
+      // A channel that was taken out of the file since then is no longer worth a note.
+      const labels = journey.alerts.map(channelLabel);
+      const { undelivered: refused, held = {} } = state[stateKey(site.id, journey.id)] ?? {};
+      const undelivered = refused?.filter((l) => labels.includes(l));
+      // One whose time has passed is told by the next check, or was refused.
+      const waiting = Object.values(held).filter((end) => Date.parse(end) > Date.now()).sort()[0];
+      const next = nextRunAt?.(site.id, journey.id);
       views.push({
         siteId: site.id,
         siteName: site.name,
@@ -25,8 +36,13 @@ export async function buildViews(
         intervalMs: journey.intervalMs,
         latest: runs[0],
         history: runs.map((r) => ({ id: r.id, status: r.status, startedAt: r.startedAt })),
-        nextRunAt: nextRunAt?.(site.id, journey.id),
+        nextRunAt: next && paused ? Math.max(next, paused.until) : next,
+        paused,
+        undelivered: undelivered?.length ? undelivered : undefined,
+        waiting: journey.alerts.length ? waiting : undefined,
+        silent: (!site.globalAlerts && !journey.alerts.length) || undefined,
         paymentNotes: paymentNotes(state[stateKey(site.id, journey.id)]?.payments),
+        timezone: site.timezone,
       });
     }
   }
@@ -34,7 +50,7 @@ export async function buildViews(
 }
 
 /** Views built straight from fresh results, with the notes the state holds about their journeys. */
-export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneyState> = {}): JourneyView[] {
+export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneyState> = {}, timezone?: string): JourneyView[] {
   return runs.map((r) => ({
     siteId: r.siteId,
     siteName: r.siteName,
@@ -45,6 +61,7 @@ export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneySt
     latest: r,
     history: [{ id: r.id, status: r.status, startedAt: r.startedAt }],
     paymentNotes: paymentNotes(state[stateKey(r.siteId, r.journeyId)]?.payments),
+    timezone,
   }));
 }
 
@@ -73,7 +90,7 @@ export async function renderReport(views: JourneyView[], settings: Settings, art
   const body = `<div class="wrap">
 <header class="top"><div class="brand">${brandHtml}</div><span class="spacer"></span><div class="summary">${summaryPills(views, lang)}</div></header>
 <h1 class="headline">${h(t(lang, 'report'))}: ${problems ? `${problems} ${h(t(lang, problems === 1 ? 'problemFound' : 'problemsFound'))}` : h(t(lang, 'noProblems'))}</h1>
-<div class="report-meta"><span>${h(t(lang, 'generated'))}: ${h(new Date().toLocaleString(lang === 'el' ? 'el-GR' : lang === 'es' ? 'es-ES' : 'en-GB'))}</span></div>
+<div class="report-meta"><span>${h(t(lang, 'generated'))}: ${h(shortDateTime(new Date().toISOString(), lang))}</span></div>
 ${renderSites(views, { lang, artifactSrc: (run, file) => (file === run.evidence?.screenshot ? images.get(`${run.siteId}/${run.journeyId}/${run.id}`) : undefined) })}
 ${settings.report.poweredBy ? `<footer class="foot">${h(t(lang, 'poweredBy'))} · <a href="https://github.com/nxdpro/journeyguard">github.com/nxdpro/journeyguard</a></footer>` : ''}
 </div>`;

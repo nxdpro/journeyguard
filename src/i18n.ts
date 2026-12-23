@@ -8,6 +8,23 @@ const STRINGS = {
     not_tested: 'Not tested',
     journeyFailed: '{journey} journey failed',
     journeyRecovered: '{journey} is working again',
+    stillFailing: '{journey} is still not working',
+    gotWorse: '{journey} got worse: it now fails at an earlier step',
+    reminderIntro: 'Reminder: this problem has not been fixed yet.',
+    notWorkingFor: 'Not working for {time}.',
+    notWorkingSince: 'Not working since {date}.',
+    reminderStops: 'Reminders stop by themselves as soon as it works again.',
+    nowAlsoFailing: 'Now also failing',
+    reportedEarlier: 'Reported earlier',
+    quietOutage: '«{journey}» did not work from {from} to {to}',
+    quietOutageDates: '«{journey}» did not work from {from} to {to}',
+    quietOutages: '«{journey}» stopped working {count} times between {from} and {to}',
+    quietOutagesDates: '«{journey}» stopped working {count} times between {from} and {to}',
+    duringQuietHours: ', during your quiet hours',
+    quietOutageOver: 'It works now.',
+    quietOutageBefore: 'After that it worked again, until this new problem.',
+    quietOutageLoginBack: 'The checkout page now loads again and asks customers to log in.',
+    quietOutageDetail: 'You were not told at the time because of your quiet hours. The times are those of the checks that first saw it fail and then saw it work again.',
     failedAt: 'Failed at',
     error: 'Error',
     likelyCause: 'Likely cause',
@@ -44,6 +61,14 @@ const STRINGS = {
     testAlert: 'Test message: you will get an alert here when a journey breaks or recovers',
     alertTest: 'Alert test',
     alertChannel: 'Alert channel',
+    undelivered: 'The last alert did not reach',
+    messageWaiting: 'A message about this waits for the end of quiet hours ({date}).',
+    siteSilent: 'Alerts are switched off for this site: problems only show here.',
+    paused: 'Paused',
+    pausedByCommand: 'Checks are paused until {date}.',
+    pausedByWindow: 'Planned maintenance{name} until {date}: no automatic checks.',
+    pausedRunNow: '"Run now" still checks, and sends no alert.',
+    journeySilent: 'Alerts are switched off for this journey: problems only show here.',
     justNow: 'just now',
     untested: '«{journey}» could not be tested for a while',
     untestedDetail: 'Every check of this journey since then was stopped before it could finish, so a real problem here would go unnoticed. Let the monitor through, or adjust the journey, and it will be checked again.',
@@ -62,7 +87,7 @@ const STRINGS = {
     paymentsOffered: 'Offered now',
     paymentNew: 'new',
     paymentReadings: 'There are two possible reasons. Either you made this change yourself: then there is nothing to do. Or you did not: then look at the settings of the payment provider now. The usual causes are expired keys and a plugin update.',
-    paymentNotice: 'This is a notice, not a failure: other payment methods are still on offer. It is sent once. To get a failure alert whenever a method you depend on is missing, name it in expectPayments.',
+    paymentNotice: 'This is a notice, not a failure: other payment methods are still on offer. It is sent once. To get a failure alert whenever a method you depend on is missing, ask the person who looks after JourneyGuard to add it to the setting expectPayments.',
   },
   el: {
     passed: 'Επιτυχία',
@@ -71,6 +96,23 @@ const STRINGS = {
     not_tested: 'Δεν ελέγχθηκε',
     journeyFailed: 'Πρόβλημα στη διαδρομή «{journey}»',
     journeyRecovered: 'Η διαδρομή «{journey}» λειτουργεί ξανά',
+    stillFailing: 'Η διαδρομή «{journey}» εξακολουθεί να μη λειτουργεί',
+    gotWorse: 'Το πρόβλημα στη διαδρομή «{journey}» χειροτέρεψε: τώρα σταματά σε προηγούμενο βήμα',
+    reminderIntro: 'Υπενθύμιση: το πρόβλημα δεν έχει διορθωθεί ακόμη.',
+    notWorkingFor: 'Δεν λειτουργεί εδώ και {time}.',
+    notWorkingSince: 'Δεν λειτουργεί από τις {date}.',
+    reminderStops: 'Οι υπενθυμίσεις σταματούν μόνες τους μόλις λειτουργήσει ξανά.',
+    nowAlsoFailing: 'Τώρα αποτυγχάνει και',
+    reportedEarlier: 'Είχε ήδη αναφερθεί',
+    quietOutage: 'Η διαδρομή «{journey}» δεν λειτουργούσε από {from} έως {to}',
+    quietOutageDates: 'Η διαδρομή «{journey}» δεν λειτουργούσε από τις {from} έως τις {to}',
+    quietOutages: 'Η διαδρομή «{journey}» σταμάτησε να λειτουργεί {count} φορές από {from} έως {to}',
+    quietOutagesDates: 'Η διαδρομή «{journey}» σταμάτησε να λειτουργεί {count} φορές από τις {from} έως τις {to}',
+    duringQuietHours: ', μέσα στις ώρες ησυχίας σας',
+    quietOutageOver: 'Τώρα λειτουργεί.',
+    quietOutageBefore: 'Μετά λειτούργησε ξανά, μέχρι αυτό το νέο πρόβλημα.',
+    quietOutageLoginBack: 'Τώρα η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν.',
+    quietOutageDetail: 'Δεν ειδοποιηθήκατε εκείνη την ώρα λόγω των ωρών ησυχίας σας. Οι ώρες είναι των ελέγχων που πρώτοι είδαν τη βλάβη και μετά την είδαν να έχει περάσει.',
     failedAt: 'Αποτυχία στο βήμα',
     error: 'Σφάλμα',
     likelyCause: 'Πιθανή αιτία',
@@ -107,6 +149,14 @@ const STRINGS = {
     testAlert: 'Δοκιμαστικό μήνυμα: εδώ θα λαμβάνετε ειδοποίηση όταν μια διαδρομή χαλάσει ή διορθωθεί',
     alertTest: 'Δοκιμή ειδοποιήσεων',
     alertChannel: 'Κανάλι ειδοποιήσεων',
+    undelivered: 'Η τελευταία ειδοποίηση δεν έφτασε σε',
+    messageWaiting: 'Ένα μήνυμα για αυτή τη διαδρομή περιμένει να τελειώσουν οι ώρες ησυχίας ({date}).',
+    siteSilent: 'Οι ειδοποιήσεις είναι απενεργοποιημένες για αυτή την ιστοσελίδα: τα προβλήματα φαίνονται μόνο εδώ.',
+    paused: 'Σε παύση',
+    pausedByCommand: 'Οι έλεγχοι είναι σε παύση έως {date}.',
+    pausedByWindow: 'Προγραμματισμένη συντήρηση{name} έως {date}: δεν γίνονται αυτόματοι έλεγχοι.',
+    pausedRunNow: 'Το «Έλεγχος τώρα» λειτουργεί κανονικά, αλλά δεν στέλνει ειδοποίηση.',
+    journeySilent: 'Οι ειδοποιήσεις είναι απενεργοποιημένες για αυτή τη διαδρομή: τα προβλήματα φαίνονται μόνο εδώ.',
     justNow: 'μόλις τώρα',
     untested: 'Η διαδρομή «{journey}» δεν ελέγχεται εδώ και καιρό',
     untestedDetail: 'Κάθε έλεγχος αυτής της διαδρομής σταματά πριν ολοκληρωθεί, οπότε ένα πραγματικό πρόβλημα εδώ θα περνούσε απαρατήρητο. Επιτρέψτε στον έλεγχο να περάσει ή προσαρμόστε τη διαδρομή, και θα ελέγχεται ξανά κανονικά.',
@@ -125,7 +175,7 @@ const STRINGS = {
     paymentsOffered: 'Προσφέρονται τώρα',
     paymentNew: 'νέος',
     paymentReadings: 'Υπάρχουν δύο πιθανές εξηγήσεις. Είτε κάνατε εσείς αυτή την αλλαγή: τότε δεν χρειάζεται καμία ενέργεια. Είτε δεν την κάνατε: τότε ελέγξτε τώρα τις ρυθμίσεις του παρόχου πληρωμών. Οι συνηθισμένες αιτίες είναι κλειδιά που έληξαν και η ενημέρωση ενός προσθέτου.',
-    paymentNotice: 'Αυτό είναι ενημέρωση, όχι βλάβη: προσφέρονται ακόμη άλλοι τρόποι πληρωμής. Στέλνεται μία φορά. Για να λαμβάνετε ειδοποίηση βλάβης κάθε φορά που λείπει ένας τρόπος πληρωμής στον οποίο βασίζεστε, γράψτε τον στο expectPayments.',
+    paymentNotice: 'Αυτό είναι ενημέρωση, όχι βλάβη: προσφέρονται ακόμη άλλοι τρόποι πληρωμής. Στέλνεται μία φορά. Για να λαμβάνετε ειδοποίηση βλάβης κάθε φορά που λείπει ένας τρόπος πληρωμής στον οποίο βασίζεστε, ζητήστε από όποιον διαχειρίζεται το JourneyGuard να τον προσθέσει στη ρύθμιση expectPayments.',
   },
   es: {
     passed: 'Correcto',
@@ -134,6 +184,23 @@ const STRINGS = {
     not_tested: 'No comprobado',
     journeyFailed: 'El recorrido de {journey} ha fallado',
     journeyRecovered: '{journey} vuelve a funcionar',
+    stillFailing: '«{journey}» sigue sin funcionar',
+    gotWorse: '«{journey}» ha empeorado: ahora falla en un paso anterior',
+    reminderIntro: 'Recordatorio: este problema aún no se ha solucionado.',
+    notWorkingFor: 'Lleva {time} sin funcionar.',
+    notWorkingSince: 'No funciona desde el {date}.',
+    reminderStops: 'Los recordatorios se detienen solos en cuanto vuelva a funcionar.',
+    nowAlsoFailing: 'Ahora también falla',
+    reportedEarlier: 'Ya se había avisado de',
+    quietOutage: '«{journey}» no funcionó de {from} a {to}',
+    quietOutageDates: '«{journey}» no funcionó del {from} al {to}',
+    quietOutages: '«{journey}» dejó de funcionar {count} veces entre {from} y {to}',
+    quietOutagesDates: '«{journey}» dejó de funcionar {count} veces entre el {from} y el {to}',
+    duringQuietHours: ', durante tus horas de silencio',
+    quietOutageOver: 'Ahora funciona.',
+    quietOutageBefore: 'Después volvió a funcionar, hasta este nuevo problema.',
+    quietOutageLoginBack: 'Ahora la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión.',
+    quietOutageDetail: 'No se te avisó en ese momento por tus horas de silencio. Las horas son las de las comprobaciones que primero vieron el fallo y después vieron que volvía a funcionar.',
     failedAt: 'Falló en',
     error: 'Error',
     likelyCause: 'Causa probable',
@@ -170,6 +237,14 @@ const STRINGS = {
     testAlert: 'Mensaje de prueba: aquí recibirás un aviso cuando un recorrido falle o se recupere',
     alertTest: 'Prueba de alertas',
     alertChannel: 'Canal de alertas',
+    undelivered: 'La última alerta no llegó a',
+    messageWaiting: 'Un mensaje sobre este recorrido espera a que terminen las horas de silencio ({date}).',
+    siteSilent: 'Las alertas están desactivadas para este sitio: los problemas solo se ven aquí.',
+    paused: 'En pausa',
+    pausedByCommand: 'Las comprobaciones están en pausa hasta el {date}.',
+    pausedByWindow: 'Mantenimiento programado{name} hasta el {date}: no hay comprobaciones automáticas.',
+    pausedRunNow: '«Comprobar ahora» sigue comprobando, pero no envía alertas.',
+    journeySilent: 'Las alertas están desactivadas para este recorrido: los problemas solo se ven aquí.',
     justNow: 'ahora mismo',
     untested: '«{journey}» lleva tiempo sin poder comprobarse',
     untestedDetail: 'Desde entonces, cada comprobación de este recorrido se detiene antes de terminar, así que un problema real aquí pasaría desapercibido. Deja pasar la comprobación o ajusta el recorrido, y volverá a comprobarse con normalidad.',
@@ -188,7 +263,7 @@ const STRINGS = {
     paymentsOffered: 'Se ofrecen ahora',
     paymentNew: 'nuevo',
     paymentReadings: 'Hay dos explicaciones posibles. O has hecho tú este cambio: entonces no hay nada que hacer. O no lo has hecho: entonces revisa ahora la configuración del proveedor de pago. Las causas habituales son claves caducadas y la actualización de un plugin.',
-    paymentNotice: 'Esto es un aviso, no un fallo: se siguen ofreciendo otros métodos de pago. Se envía una sola vez. Para recibir una alerta de fallo cada vez que falte un método del que dependes, escríbelo en expectPayments.',
+    paymentNotice: 'Esto es un aviso, no un fallo: se siguen ofreciendo otros métodos de pago. Se envía una sola vez. Para recibir una alerta de fallo cada vez que falte un método del que dependes, pide a quien gestiona JourneyGuard que lo añada al ajuste expectPayments.',
   },
 } as const;
 
@@ -198,12 +273,60 @@ export function t(lang: Language, key: MessageKey): string {
   return STRINGS[lang][key] ?? STRINGS.en[key];
 }
 
+const LOCALES: Record<Language, string> = { en: 'en-GB', el: 'el-GR', es: 'es-ES' };
+
 /** A date and time as people in that language write it, with the time zone: the monitor may run in another one than its reader. */
-export function dateTime(iso: string, lang: Language): string {
-  return new Date(iso).toLocaleString(lang === 'el' ? 'el-GR' : lang === 'es' ? 'es-ES' : 'en-GB', {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
-  });
+export function dateTime(iso: string, lang: Language, timeZone?: string): string {
+  const at = new Date(iso);
+  const time = at.toLocaleString(LOCALES[lang], { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  // On its own: next to a 24-hour clock, Greek would write the whole name of the time zone in brackets.
+  const zone = new Intl.DateTimeFormat(LOCALES[lang], { timeZone, timeZoneName: 'short' }).formatToParts(at).find((p) => p.type === 'timeZoneName')!.value;
+  return `${time} ${zone}`;
 }
+
+/** The same without the time zone, for the dashboard and the report. */
+export function shortDateTime(iso: string, lang: Language): string {
+  return new Date(iso).toLocaleString(LOCALES[lang], { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
+}
+
+/** Only the time, for something that happened last night: "02:00". */
+export function clockTime(iso: string, lang: Language, timeZone?: string): string {
+  return new Date(iso).toLocaleTimeString(LOCALES[lang], { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+type Counted = readonly [one: string, many: string];
+const DURATION_WORDS: Record<Language, { m: Counted; h: Counted; d: Counted; and: string; less: string }> = {
+  en: { m: ['minute', 'minutes'], h: ['hour', 'hours'], d: ['day', 'days'], and: ' ', less: 'less than a minute' },
+  el: { m: ['λεπτό', 'λεπτά'], h: ['ώρα', 'ώρες'], d: ['ημέρα', 'ημέρες'], and: ' και ', less: 'λιγότερο από ένα λεπτό' },
+  es: { m: ['minuto', 'minutos'], h: ['hora', 'horas'], d: ['día', 'días'], and: ' y ', less: 'menos de un minuto' },
+};
+
+/** How long an outage has lasted, in words: "2 days 3 hours". No minutes from 6 hours on, no hours from 7 days on. */
+export function humanDuration(ms: number, lang: Language): string {
+  const words = DURATION_WORDS[lang];
+  const total = Math.floor(Math.max(0, ms) / 60_000);
+  const [d, h, m] = [Math.floor(total / 1440), Math.floor((total % 1440) / 60), total % 60];
+  const parts: string[] = [];
+  const add = (n: number, [one, many]: Counted) => n && parts.push(`${n} ${n === 1 ? one : many}`);
+  add(d, words.d);
+  if (d < 7) add(h, words.h);
+  if (!d && h < 6) add(m, words.m);
+  return parts.join(words.and) || words.less;
+}
+
+/** Why a stage did not run, naming the stage that stopped the check. Stored with the run, so an alert in another language has to recognise it. */
+export const NOT_REACHED: Record<'failed' | 'untested', Record<Language, (stage: string) => string>> = {
+  failed: {
+    en: (stage) => `Not reached: "${stage}" failed`,
+    el: (stage) => `Δεν εκτελέστηκε, γιατί απέτυχε το βήμα «${stage}»`,
+    es: (stage) => `No se ejecutó porque falló el paso «${stage}»`,
+  },
+  untested: {
+    en: (stage) => `Not reached: "${stage}" could not be tested`,
+    el: (stage) => `Δεν εκτελέστηκε, γιατί δεν ελέγχθηκε το βήμα «${stage}»`,
+    es: (stage) => `No se ejecutó porque no se pudo comprobar el paso «${stage}»`,
+  },
+};
 
 export function statusLabel(lang: Language, status: StageStatus): string {
   return t(lang, status);

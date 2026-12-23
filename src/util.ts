@@ -28,6 +28,9 @@ const GREEK_MAP: Record<string, string> = {
   ψ: 'ps', ω: 'o', ώ: 'o',
 };
 
+/** A value from the configuration file, for repeating it in a message. A list or a block stands there by mistake. */
+export const asText = (value: unknown): string => (typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
+
 /** URL/file-safe identifier. Transliterates Greek so "Κατάστημα" becomes "katastima". */
 export function slugify(input: string): string {
   const lower = input.toLowerCase();
@@ -129,3 +132,22 @@ export function redact(text: string): string {
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** How many letters have to be typed, removed, replaced or swapped with the next one to get from one word to the other. */
+function typos(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, k) => (i && k ? 0 : i + k)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let k = 1; k <= b.length; k++) {
+      d[i]![k] = Math.min(d[i - 1]![k]! + 1, d[i]![k - 1]! + 1, d[i - 1]![k - 1]! + (a[i - 1] === b[k - 1] ? 0 : 1));
+      if (i > 1 && k > 1 && a[i - 1] === b[k - 2] && a[i - 2] === b[k - 1]) d[i]![k] = Math.min(d[i]![k]!, d[i - 2]![k - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+/** The known word that was probably meant, if one is close enough: case, "-" and "_" do not matter. */
+export function closest(word: string, known: readonly string[]): string | undefined {
+  const plain = (s: string) => s.toLowerCase().replace(/[-_\s]/g, '');
+  const best = known.map((k) => ({ k, n: typos(plain(word), plain(k)) })).sort((x, y) => x.n - y.n)[0];
+  return best && best.n <= (Math.min(word.length, best.k.length) > 5 ? 2 : 1) ? best.k : undefined;
+}

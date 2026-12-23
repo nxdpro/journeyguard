@@ -109,6 +109,10 @@ export interface JourneyConfig {
   enabled?: boolean;
   /** contact-form only: the mailbox to look in for the test message. */
   inbox?: InboxConfig;
+  /** Channels that only this journey adds. In the file an entry may be the name of a channel; validation puts the channel in its place. */
+  alerts?: AlertConfig[];
+  /** Milliseconds between reminders about an outage of this journey; 0 = off. In the file: "24h", "2d" or "off". */
+  remindEvery?: number;
 }
 
 export interface SiteConfig {
@@ -118,11 +122,40 @@ export interface SiteConfig {
   /** Extra headers sent with every request for this site (e.g. a WAF allowlist token). */
   headers?: Record<string, string>;
   interval?: string;
+  /** The site's own channels, with names already replaced as on a journey. */
+  alerts?: AlertConfig[];
+  /** false: messages about this site do not go to the global channels. */
+  globalAlerts?: boolean;
+  /** As on a journey. */
+  remindEvery?: number;
+  /** null: "off" for this site. */
+  quietHours?: QuietHours | null;
+  /** The time zone this site's quiet hours and maintenance windows are written in. */
+  timezone?: string;
+  /** Windows for this site only, next to those for every site. */
+  maintenance?: MaintenanceWindow[];
 }
+
+/** Hours in which messages wait: minutes since midnight, on the clock of the time zone they belong to. May cross midnight. */
+export interface QuietHours {
+  from: number;
+  to: number;
+  /** 'send': the first alert about a new problem, and the news that one got worse, do not wait. */
+  failures: 'hold' | 'send';
+}
+
+/** Hours of planned work, in which a site is not checked. Written on the clock of the site's time zone. */
+export type MaintenanceWindow =
+  /** Minutes since midnight; `days`: 0 = Sunday. One that crosses midnight belongs to the day it starts on. */
+  | { kind: 'weekly'; days: number[]; from: number; to: number; name?: string }
+  /** "YYYY-MM-DD HH:MM". */
+  | { kind: 'once'; from: string; to: string; name?: string };
 
 export interface AlertConfig {
   type: 'telegram' | 'discord' | 'slack' | 'email' | 'webhook';
   name?: string;
+  /** Language of the messages to this channel. The report language (settings.language) without it. */
+  language?: Language;
   // telegram
   botToken?: string;
   chatId?: string;
@@ -150,12 +183,20 @@ export interface Settings {
   report: { brandName?: string; brandUrl?: string; poweredBy: boolean };
   /** publicUrl is used to link alerts to the dashboard, e.g. https://monitor.example.com */
   dashboard: { host: string; port: number; password?: string; publicUrl?: string };
+  /** IANA name, e.g. Europe/Athens. Required once quiet hours or maintenance windows are used: servers often run on UTC. */
+  timezone?: string;
+  /** Milliseconds between two reminders about an outage that goes on; 0 = off. In the file: "24h", "2d" or "off". */
+  remindEvery: number;
+  quietHours?: QuietHours;
 }
 
 export interface Config {
   settings: Settings;
+  /** The global channels: they hear about every site (unless it says otherwise) and about JourneyGuard itself. */
   alerts: AlertConfig[];
   sites: SiteConfig[];
+  /** Windows in which no site is checked. */
+  maintenance: MaintenanceWindow[];
   /** Absolute path of the config file, if loaded from disk. */
   path?: string;
   /** Things the owner should know about this configuration that do not stop it from working. */
@@ -171,6 +212,10 @@ export interface ResolvedJourney {
   intervalMs: number;
   /** Re-runs before reporting a failure (journeys that send messages default to 0: no duplicates). */
   retries?: number;
+  /** Every channel the messages about this journey go to: its own, the site's and the global ones, one per destination. */
+  alerts: AlertConfig[];
+  /** 0 = no reminders. */
+  remindEveryMs: number;
 }
 
 export interface ResolvedSite {
@@ -179,6 +224,14 @@ export interface ResolvedSite {
   url: string;
   headers: Record<string, string>;
   journeys: ResolvedJourney[];
+  /** The site's own channels and the global ones (unless switched off), one per destination. */
+  alerts: AlertConfig[];
+  globalAlerts: boolean;
+  /** Always set together with `quietHours` and with windows in `maintenance`. */
+  timezone?: string;
+  quietHours?: QuietHours;
+  /** The windows for every site and the site's own. */
+  maintenance: MaintenanceWindow[];
 }
 
 export type StageStatus = 'passed' | 'failed' | 'warning' | 'not_tested';

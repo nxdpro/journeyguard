@@ -90,10 +90,11 @@ jobs:
           SMTP_URL: ${{ secrets.SMTP_URL }}
 ```
 
-Two differences from the quick check are worth knowing:
+Three differences from the quick check are worth knowing:
 
 - Every run checks every journey in the file, whatever its `interval`. A `contact-form` journey really sends its test message on each run. Once a day that is usually what you want; with a tighter schedule set `submit: false` on it.
 - The alerts in the file are sent as well as GitHub's own notification. Without memory between runs they repeat on every run while a journey is broken: see [Remembering the last result](#remembering-the-last-result).
+- In a [maintenance window](configuration.md#maintenance) of the file the action still checks, like every `run` without `--due`. Your alert channels stay silent then, but a journey that fails makes the step fail, so GitHub notifies you. Choose a schedule outside the window.
 
 ## Passing secrets
 

@@ -1,9 +1,10 @@
 import type { Browser } from 'playwright';
-import type { Config, ResolvedJourney, ResolvedSite, RunResult } from './types.js';
+import type { Config, Language, ResolvedJourney, ResolvedSite, RunResult } from './types.js';
 import { launchBrowser, MonitorError, newRunId, runJourney } from './runner.js';
-import { Store, stateKey, type JourneyState } from './store.js';
-import { buildMessage, dispatch, guestPassedStages, inLanguage, loginNotice, loginStage, loginStop, messageFor, outageStage, seenFixed, transition, type AlertMessage } from './alerts/index.js';
+import { Store, stateKey, type HeldKind, type HeldMessages, type JourneyState } from './store.js';
+import { addQuietOutage, brokeAgain, buildMessage, checkAgainAt, dispatchTo, guestPassedStages, heldKind, inLanguage, loginNotice, loginStage, loginStop, messageFor, NO_OUTAGE, outageStage, quietDecision, repeatAlert, seenFixed, stillWaiting, toldStages, transition, translateRun, uniqueChannels, type AlertMessage } from './alerts/index.js';
 import { forgetPayments, goneNames, observePayments, offeredNow } from './payments.js';
+import { activePause, pausedDuring, pausedUntil, readPauses, type ActivePause } from './pause.js';
 import { redact } from './util.js';
 
 /** After this many checks in a row that could not run, the monitor itself is reported as broken. */
@@ -13,6 +14,19 @@ export interface EngineEvents {
   onResult?: (run: RunResult) => void;
   onAlert?: (title: string, results: { channel: string; ok: boolean; error?: string }[]) => void;
   onError?: (message: string) => void;
+  /** Quiet hours hold a message about this site until then (ISO time). */
+  onHeld?: (title: string, until: string, site: ResolvedSite) => void;
+  /** A site is paused now, or until another time than was said before; without `pause`, it is checked again. */
+  onPause?: (site: ResolvedSite, pause: ActivePause | undefined) => void;
+  /** The result of a check was dropped because the site was paused while it ran. */
+  onDropped?: (run: RunResult) => void;
+}
+
+export interface RunOptions {
+  /** Started by a person: a paused site is checked too, and nothing is sent about it. */
+  manual?: boolean;
+  /** Called for every journey that was not checked, or whose result was dropped, because its site is paused. */
+  skipped?: (target: Target) => void;
 }
 
 type Target = { site: ResolvedSite; journey: ResolvedJourney };
@@ -27,14 +41,21 @@ export class Engine {
   private pending = new Set<string>();
   private monitorErrorsInRow = 0;
   private monitorAlerted = false;
+  /** The end of the quiet hours that held a message about the monitor itself, until it is delivered or no longer due. */
+  private monitorHeldUntil?: string;
   private lastRealCheck = 0;
   private readonly startedAt = Date.now();
+  private lastAllPausedAt = 0;
+  /** What was last said about each paused site. */
+  private saidPaused = new Map<string, string>();
+  private saidDamaged = false;
 
   constructor(
     readonly config: Config,
     readonly sites: ResolvedSite[],
     private readonly events: EngineEvents = {},
-    private readonly options: { save: boolean; alert: boolean } = { save: true, alert: true },
+    /** `now` is the clock that quiet hours and pauses go by. */
+    private readonly options: { save: boolean; alert: boolean; now?: () => number } = { save: true, alert: true },
   ) {
     this.store = new Store(config.settings.dataDir);
   }
@@ -46,20 +67,76 @@ export class Engine {
 
   /**
    * Is the monitor actually able to check? False after repeated monitor errors, or when no real
-   * check has completed for twice the longest journey interval (plus a grace period after start).
+   * check has completed for twice the longest journey interval (plus a grace period after start and
+   * after a pause of every site).
    */
-  healthy(): boolean {
+  healthy(now = Date.now()): boolean {
     if (this.monitorErrorsInRow >= MONITOR_FAILURE_THRESHOLD) return false;
     const longest = Math.max(0, ...this.sites.flatMap((s) => s.journeys.map((j) => j.intervalMs)));
-    const since = this.lastRealCheck || this.startedAt;
-    return Date.now() - since < longest * 2 + 10 * 60_000;
+    const since = Math.max(this.lastRealCheck, this.lastAllPausedAt) || this.startedAt;
+    return now - since < longest * 2 + 10 * 60_000;
+  }
+
+  private async pauseEntries() {
+    const { entries, damaged } = await readPauses(this.store.dataDir);
+    if (damaged && !this.saidDamaged) {
+      this.events.onError?.('pause.json could not be read, or not all of it. What could not be read pauses nothing. "journeyguard resume" writes the file anew.');
+    }
+    this.saidDamaged = damaged;
+    return entries;
+  }
+
+  /** The sites that are paused, by id. */
+  async paused(now = this.now()): Promise<Map<string, ActivePause>> {
+    const entries = await this.pauseEntries();
+    return new Map(
+      this.sites.flatMap((site) => {
+        const pause = activePause(site, entries, now);
+        return pause ? [[site.id, pause] as const] : [];
+      }),
+    );
+  }
+
+  /**
+   * The journeys that are checked at some time whatever their interval, and when (checkAgainAt()). By key.
+   * A check in `tries` was started for it and has not run: it waits for its next try, but not longer than
+   * until a pause or quiet hours end that were not over when it was started.
+   */
+  async checksAgain(state: Record<string, JourneyState>, tries: ReadonlyMap<string, { since: number; at: number }> = new Map()): Promise<Map<string, number>> {
+    const entries = await this.pauseEntries();
+    const times = this.sites.flatMap((site) =>
+      site.journeys.map((journey) => {
+        const key = stateKey(site.id, journey.id);
+        const pauseEnd = pausedUntil(entries, site.id);
+        const due = checkAgainAt(state[key], pauseEnd);
+        const tried = tries.get(key);
+        if (due === undefined || !tried) return [key, due] as const;
+        const news = checkAgainAt({ lastRunAt: new Date(tried.since).toISOString(), held: state[key]?.held }, pauseEnd);
+        return [key, Math.min(Math.max(due, tried.at), news ?? Infinity)] as const;
+      }),
+    );
+    return new Map(times.filter((entry): entry is [string, number] => entry[1] !== undefined));
+  }
+
+  /** For the scheduler, on every tick: what is paused is news once, and a monitor that has nothing to check is healthy. */
+  notePaused(paused: Map<string, ActivePause>, now = Date.now()): void {
+    const watched = this.sites.filter((s) => s.journeys.length);
+    if (watched.length && watched.every((s) => paused.has(s.id))) this.lastAllPausedAt = now;
+    for (const site of watched) {
+      const pause = paused.get(site.id);
+      const news = pause && JSON.stringify(pause);
+      if (news === this.saidPaused.get(site.id)) continue;
+      if (news) this.saidPaused.set(site.id, news);
+      else this.saidPaused.delete(site.id);
+      this.events.onPause?.(site, pause);
+    }
   }
 
   /** Runs the given journeys one after another in a shared browser. Calls are serialised. */
-  run(targets: Target[]): Promise<RunResult[]> {
+  run(targets: Target[], options: RunOptions = {}): Promise<RunResult[]> {
     const fresh = targets.filter((t) => !this.pending.has(stateKey(t.site.id, t.journey.id)));
     for (const t of fresh) this.pending.add(stateKey(t.site.id, t.journey.id));
-    const job = this.queue.then(() => this.runNow(fresh)).finally(() => {
+    const job = this.queue.then(() => this.runNow(fresh, options)).finally(() => {
       // Normally released one by one in runNow; this also covers a batch that threw.
       for (const t of fresh) this.pending.delete(stateKey(t.site.id, t.journey.id));
     });
@@ -74,13 +151,19 @@ export class Engine {
   /**
    * Journeys whose interval has passed since their last run, for cron jobs that call `run --due`
    * every few minutes. A little slack keeps a 15m journey on a 15-minute cron from skipping turns.
+   * After quiet hours that kept a message back, and after `journeyguard pause`, a journey is due at once
+   * (checksAgain()). A paused site is not checked.
    */
   async dueTargets(now = Date.now()): Promise<Target[]> {
     const state = await this.store.readState().catch(() => ({}) as Awaited<ReturnType<Store['readState']>>);
-    return this.sites.flatMap((site) =>
+    const paused = await this.paused(now);
+    const again = await this.checksAgain(state);
+    return this.sites.filter((site) => !paused.has(site.id)).flatMap((site) =>
       site.journeys
         .filter((journey) => {
-          const last = state[stateKey(site.id, journey.id)]?.lastRunAt;
+          const key = stateKey(site.id, journey.id);
+          const last = state[key]?.lastRunAt;
+          if ((again.get(key) ?? Infinity) <= now) return true;
           const slack = Math.min(120_000, journey.intervalMs / 10);
           return !last || Date.parse(last) + journey.intervalMs - slack <= now;
         })
@@ -88,7 +171,7 @@ export class Engine {
     );
   }
 
-  private async runNow(targets: Target[]): Promise<RunResult[]> {
+  private async runNow(targets: Target[], { manual, skipped }: RunOptions): Promise<RunResult[]> {
     if (!targets.length) return [];
     const results: RunResult[] = [];
     let browser: Browser | undefined;
@@ -101,6 +184,13 @@ export class Engine {
     };
     try {
       for (const { site, journey } of targets) {
+        const from = this.now();
+        // Asked before each journey: a pause can begin while a long batch is under way.
+        if (!manual && (await this.paused(from)).has(site.id)) {
+          this.pending.delete(stateKey(site.id, journey.id));
+          skipped?.({ site, journey });
+          continue;
+        }
         let run: RunResult | undefined;
         let lastError = '';
         // One extra try when the browser itself crashed, so an OOM kill is not reported as an outage.
@@ -116,8 +206,17 @@ export class Engine {
           this.events.onError?.(`${site.name} / ${journey.name}: ${lastError}`);
           run = monitorErrorRun(site, journey, lastError);
         }
+        const inPause = pausedDuring(site, await this.pauseEntries(), from, this.now());
+        // It may have met work in progress, and says nothing about the site as its visitors will find it.
+        if (inPause && !manual) {
+          await this.store.dropRun(run).catch(() => undefined);
+          this.pending.delete(stateKey(site.id, journey.id));
+          this.events.onDropped?.(run);
+          skipped?.({ site, journey });
+          continue;
+        }
         try {
-          await this.record(site, journey, run);
+          await this.record(site, journey, run, inPause);
         } catch (e) {
           this.events.onError?.(`Could not save the result for ${site.name} / ${journey.name}: ${(e as Error).message}`);
         }
@@ -138,28 +237,46 @@ export class Engine {
       this.monitorErrorsInRow = 0;
       this.lastRealCheck = Date.now();
       if (this.monitorAlerted) {
+        // Held by quiet hours: the first check that works after them says it.
+        if (this.monitorIsQuiet('monitor-recovered')) return;
         this.monitorAlerted = false;
         await this.sendMonitorAlert(run, 'recovery');
       }
+      this.monitorHeldUntil = undefined;
       return;
     }
     this.monitorErrorsInRow++;
-    if (this.monitorErrorsInRow >= MONITOR_FAILURE_THRESHOLD && !this.monitorAlerted) {
+    if (!this.monitorAlerted && this.monitorErrorsInRow >= MONITOR_FAILURE_THRESHOLD && !this.monitorIsQuiet('monitor')) {
       this.monitorAlerted = await this.sendMonitorAlert(run, 'monitor');
     }
+    // Nothing waits any more: the alert was delivered, or "checking again" is no longer true.
+    if (this.monitorAlerted) this.monitorHeldUntil = undefined;
   }
 
+  /** The quiet hours of the settings: these messages go to the global channels, not to those of a site. */
+  private monitorIsQuiet(kind: 'monitor' | 'monitor-recovered'): boolean {
+    const decision = quietDecision(this.config.settings, this.now(), this.monitorHeldUntil, kind);
+    if (decision === 'send') return false;
+    this.monitorHeldUntil = decision;
+    return true;
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /** Only to the global channels: a site's own channels may belong to a client, who cannot repair the monitor. */
   private async sendMonitorAlert(run: RunResult, kind: 'monitor' | 'recovery'): Promise<boolean> {
     if (!this.options.alert || !this.config.alerts.length) return false;
-    const msg = buildMessage(run, kind === 'monitor' ? 'monitor' : 'monitor-recovered', this.config.settings.language, {
-      publicUrl: this.config.settings.dashboard.publicUrl,
-    });
-    const results = await dispatch(this.config.alerts, msg);
-    this.events.onAlert?.(msg.title, results);
+    const { language, dashboard } = this.config.settings;
+    const build = (lang: Language) => buildMessage(translateRun(run, language, lang), kind === 'monitor' ? 'monitor' : 'monitor-recovered', lang, { publicUrl: dashboard.publicUrl });
+    const results = await dispatchTo(uniqueChannels(this.config.alerts), build, language);
+    this.events.onAlert?.(build(language).title, results);
     return results.some((r) => r.ok);
   }
 
-  private async record(site: ResolvedSite, journey: ResolvedJourney, run: RunResult): Promise<void> {
+  /** `inPause`: a check by hand during a pause. It is recorded, and sends and holds nothing. */
+  private async record(site: ResolvedSite, journey: ResolvedJourney, run: RunResult, inPause = false): Promise<void> {
     if (!this.options.save) return;
     // Saving the run is best effort: a full disk must never stop a failure alert from going out.
     await this.store.saveRun(run, this.config.settings.keepRuns).catch((e: Error) => {
@@ -170,7 +287,8 @@ export class Engine {
     const state = await this.store.readState();
     const key = stateKey(site.id, journey.id);
     const prev = inLanguage(state[key], this.config.settings.language);
-    const kind = transition(prev, run);
+    const again = brokeAgain(prev, run, site.quietHours);
+    const kind = again && run.status === 'failed' ? 'failure' : transition(prev, run);
     const notice = loginNotice(prev, run);
     const mark = loginStage(prev, run);
     const login = loginStop(run) !== undefined;
@@ -184,6 +302,12 @@ export class Engine {
       failingSince: run.status === 'failed' ? (prev?.failingSince ?? run.startedAt) : prev?.failingSince,
       // The furthest stage that failed during the outage: the one a later run must see working.
       failedStage: outageStage(prev, run),
+      alertedAt: prev?.alertedAt,
+      remindedAt: prev?.remindedAt,
+      toldStages: prev?.toldStages,
+      recoveredAt: run.status === 'failed' ? undefined : (prev?.recoveredAt ?? (kind === 'recovery' ? run.startedAt : undefined)),
+      brokeAgain: again,
+      quietOutage: prev?.quietOutage,
       untestedSince: run.inconclusive ? (prev?.untestedSince ?? run.startedAt) : undefined,
       // A run that reaches the checkout login ends a stretch of runs stopped before it (a firewall, a
       // CAPTCHA): the next stretch is counted from that run and has its own reminder.
@@ -194,37 +318,93 @@ export class Engine {
       lang: this.config.settings.language,
       loginStage: mark,
       loginReminded: mark ? prev?.loginReminded : undefined,
+      undelivered: prev?.undelivered,
     };
-    const canAlert = this.options.alert && this.config.alerts.length > 0;
-    const publicUrl = this.config.settings.dashboard.publicUrl;
-    /** True when at least one channel accepted the message; otherwise it is due again on the next run. */
-    const send = async (msg: AlertMessage): Promise<boolean> => {
-      const results = await dispatch(this.config.alerts, msg);
+    const alerting = this.options.alert && !inPause;
+    const canAlert = alerting && journey.alerts.length > 0;
+    const { settings } = this.config;
+    const publicUrl = settings.dashboard.publicUrl;
+    /** The run as a reader of this language sees it. Only for the text of a message, never for a decision. */
+    const runIn = (lang: Language) => translateRun(run, settings.language, lang);
+    const { timezone } = site;
+    const runDir = this.store.artifactDir(site, journey, run.id);
+    const held: HeldMessages = { ...prev?.held };
+    const due = new Set<HeldKind>();
+    /**
+     * Words the message for every channel and sends it. True when at least one channel accepted it;
+     * otherwise, also when quiet hours hold it, it is due again on the next run. The log has it in the
+     * report language.
+     */
+    const send = async (build: (lang: Language) => AlertMessage): Promise<boolean> => {
+      const msg = build(settings.language);
+      const kind = heldKind(msg);
+      due.add(kind);
+      if (!canAlert) return false;
+      const decision = quietDecision(site, this.now(), held[kind], msg.kind);
+      if (decision !== 'send') {
+        held[kind] = decision;
+        this.events.onHeld?.(msg.title, decision, site);
+        return false;
+      }
+      const results = await dispatchTo(journey.alerts, build, settings.language);
       this.events.onAlert?.(msg.title, results);
-      return results.some((r) => r.ok);
+      const refused = results.filter((r) => !r.ok).map((r) => r.channel);
+      next.undelivered = refused.length ? [...new Set(refused)] : undefined;
+      const delivered = results.some((r) => r.ok);
+      if (delivered) due.delete(kind);
+      return delivered;
     };
 
-    // R1 to R5: the failure alert opens, "working again" closes.
-    if (kind && canAlert) {
-      if (await send(messageFor(run, kind, this.config.settings, this.store.artifactDir(site, journey, run.id), prev))) {
+    // R1 to R5 and R13: the failure alert opens, "working again" closes.
+    if (kind) {
+      const outage = again ? { ...prev!, failingSince: again.since } : prev;
+      // The failure alert also names the outages of the night that are over: no other message will.
+      const over = again ? { from: prev!.failingSince ?? prev!.since, to: again.repairedAt, count: 1 } : prev?.quietOutage;
+      if (await send((lang) => messageFor(run, kind, lang, settings, runDir, outage, site, kind === 'failure' ? over : undefined))) {
         next.alerted = kind;
-        if (kind === 'recovery') next.failingSince = next.failedStage = undefined;
+        if (kind === 'recovery') Object.assign(next, NO_OUTAGE);
+        else {
+          Object.assign(next, { alertedAt: run.startedAt, remindedAt: undefined, toldStages: toldStages(undefined, run), quietOutage: undefined, brokeAgain: undefined });
+          // From here on the open alert is about the new outage. The stage to see fixed stays the furthest of both.
+          if (again) next.failingSince = again.since;
+        }
       }
-    } else if (!kind && prev?.alerted !== 'failure' && seenFixed(prev, run)) {
-      // An outage nobody was told about is over: the next one starts from a clean record.
-      next.failingSince = next.failedStage = undefined;
+    } else if (prev?.alerted !== 'failure' && seenFixed(prev, run)) {
+      // An outage nobody was told about is over: the next one starts from a clean record. When quiet
+      // hours are the reason that nobody was told, the owner hears about it when they end.
+      if (prev?.failingSince && held.failure) next.quietOutage = addQuietOutage(prev, run);
+      Object.assign(next, NO_OUTAGE);
+    }
+    // R9 and R10: an outage that goes on, or that got worse.
+    if (run.status === 'failed' && prev?.alerted === 'failure' && !again) {
+      next.alertedAt ??= run.startedAt;
+      next.toldStages ??= toldStages(undefined, run);
+      const repeat = repeatAlert(prev, run, journey);
+      if (repeat && (await send((lang) => messageFor(run, repeat, lang, settings, runDir, prev, site)))) {
+        next.remindedAt = run.startedAt;
+        next.toldStages = toldStages(next, run);
+      }
+    }
+    // R11: outages that came and went in quiet hours, told by the first run after them that sees the
+    // journey working. Nothing was open, so nothing is closed.
+    if (next.quietOutage) {
+      const past = { ...prev!, failedStage: next.quietOutage.stage };
+      const outage = next.quietOutage;
+      if (seenFixed(past, run) && (await send((lang) => messageFor(run, 'recovery', lang, settings, runDir, past, site, outage)))) next.quietOutage = undefined;
     }
     // R6: a checkout a guest got through and that now asks for a login is told in this run. It is the
     // owner's own change, or a broken page that looks like one. From here on the journey is a login
     // shop, and an alert whose fault can no longer be seen fixed is closed by this notice, which says
     // so. The login reminder still follows, a day after the notice.
-    if (notice && canAlert) {
-      if (await send(buildMessage(run, 'login-started', this.config.settings.language, { publicUrl, closesAlert: notice === 'closes' }))) {
+    if (notice) {
+      if (await send((lang) => buildMessage(runIn(lang), 'login-started', lang, { publicUrl, closesAlert: notice === 'closes' }))) {
         next.loginStage = loginStop(run);
         next.guestPassed = next.guestPassed?.filter((name) => name !== next.loginStage);
         // The day until the reminder counts from the notice, whatever kept the journey "not tested" before it.
         next.untestedSince = run.startedAt;
-        if (notice === 'closes') next.alerted = next.failingSince = next.failedStage = undefined;
+        if (notice === 'closes') next.alerted = undefined;
+        // The notice asks the owner to look at the checkout: a failure that quiet hours held is not told on top of it.
+        if (notice === 'closes' || held.failure) Object.assign(next, NO_OUTAGE);
       }
     }
     // R8: "not tested" never alerts on its own, but forever "not tested" means nobody is watching: say
@@ -235,8 +415,8 @@ export class Engine {
     const reminded = login ? next.loginStage === undefined || next.loginReminded : next.untestedAlerted;
     const since = login ? next.untestedSince : (next.loginReachedAt ?? next.untestedSince);
     const untestedFor = since ? Date.parse(run.startedAt) - Date.parse(since) : 0;
-    if (run.inconclusive && !reminded && untestedFor >= Math.max(UNTESTED_AFTER_MS, 3 * journey.intervalMs) && canAlert) {
-      if (await send(buildMessage(run, 'untested', this.config.settings.language, { publicUrl }))) {
+    if (run.inconclusive && !reminded && untestedFor >= Math.max(UNTESTED_AFTER_MS, 3 * journey.intervalMs)) {
+      if (await send((lang) => buildMessage(runIn(lang), 'untested', lang, { publicUrl }))) {
         if (login) next.loginReminded = true;
         else next.untestedAlerted = true;
       }
@@ -246,11 +426,18 @@ export class Engine {
     // this run it stays due.
     const { memory, gone } = observePayments(prev?.payments, run.payments, run.startedAt);
     next.payments = memory;
-    if (memory && run.payments && gone.length && this.options.alert) {
+    if (memory && run.payments && gone.length) {
       const payments = { gone, names: goneNames(gone, run.payments), offered: offeredNow(memory, run.payments, gone) };
-      if (!canAlert || (await send(buildMessage(run, 'payment-change', this.config.settings.language, { publicUrl, payments })))) {
+      const noChannel = alerting && !canAlert;
+      if (noChannel || (await send((lang) => buildMessage(runIn(lang), 'payment-change', lang, { publicUrl, payments, timezone })))) {
         next.payments = forgetPayments(memory, gone, run.startedAt);
       }
+    }
+    const waiting = stillWaiting(Object.keys(held) as HeldKind[], due, run, next);
+    next.held = waiting.length ? Object.fromEntries(waiting.map((kind) => [kind, held[kind]])) : undefined;
+    if (inPause && journey.alerts.length) {
+      const untold = new Set([...due, ...waiting, ...stillWaiting(prev?.checkAfterPause ?? [], due, run, next)]);
+      if (untold.size) next.checkAfterPause = [...untold];
     }
     state[key] = next;
     await this.store.writeState(state).catch((e: Error) => {

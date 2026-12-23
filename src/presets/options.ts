@@ -42,7 +42,7 @@ export function optRecord(o: Record<string, unknown>, key: string): Record<strin
   return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, String(val)]));
 }
 
-const LABELS = {
+export const LABELS = {
   website: ['Website', 'Ιστοσελίδα', 'Sitio web'],
   homepage: ['Homepage', 'Αρχική σελίδα', 'Página de inicio'],
   keyPages: ['Key pages', 'Βασικές σελίδες', 'Páginas principales'],
@@ -74,7 +74,14 @@ const LABELS = {
   submitDisabled: ['The form is filled in but not sent (submit: false)', 'Η φόρμα συμπληρώνεται αλλά δεν στέλνεται (submit: false)', 'El formulario se rellena pero no se envía (submit: false)'],
 } as const;
 
+const COLUMN = { en: 0, el: 1, es: 2 } as const satisfies Record<Language, number>;
+
 /** Stage and journey names in the configured language, so reports read naturally. */
 export function label(lang: Language, key: keyof typeof LABELS): string {
-  return LABELS[key][lang === 'el' ? 1 : lang === 'es' ? 2 : 0];
+  return LABELS[key][COLUMN[lang]];
+}
+
+/** One of the texts above in another language. Anything else, such as a name the owner wrote, stays as it is. */
+export function relabel(text: string, from: Language, to: Language): string {
+  return Object.values(LABELS).find((row) => row[COLUMN[from]] === text)?.[COLUMN[to]] ?? text;
 }

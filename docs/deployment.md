@@ -106,7 +106,7 @@ Cron starts with an almost empty environment, so point at the browsers yourself 
 */15 * * * * cd /opt/journeyguard && PLAYWRIGHT_BROWSERS_PATH=/opt/journeyguard/browsers node app/dist/src/bin.js run --due --config journeyguard.yml >> run.log 2>&1
 ```
 
-Alerts still fire on state changes because state is stored in `dataDir`. To browse the results, serve the dashboard separately (it only reads the data folder): `node app/dist/src/bin.js serve --config journeyguard.yml`.
+Alerts still fire on state changes because state is stored in `dataDir`. A journey whose message was held by [quiet hours](alerts.md#quiet-hours) is due as soon as they end, whatever its interval. To browse the results, serve the dashboard separately (it only reads the data folder): `node app/dist/src/bin.js serve --config journeyguard.yml`.
 
 Two things only the long-running `start` can do: the "JourneyGuard cannot run checks" alert (with cron, watch for exit code 2 instead, for example with your cron's mail), and a meaningful `/healthz` (under `serve` it always answers 200, because `serve` cannot see whether cron is still running).
 
@@ -139,6 +139,45 @@ jobs:
         with: { name: journeyguard-report, path: report.html }
 ```
 
+## Pausing the checks during a deployment
+
+While you deploy, the shop may be broken for a few minutes, and that is no news. Pause the checks first, and resume them when you are done:
+
+```bash
+journeyguard pause --for 20m
+./deploy.sh
+journeyguard resume
+```
+
+| Command | What it does |
+|---|---|
+| `journeyguard pause` | No automatic checks and no alerts for the sites of the configuration file, for 1 hour |
+| `journeyguard pause --for 30m` | The same for 30 minutes: `m`, `h` or `d`, at most `7d` |
+| `journeyguard pause --site "My Shop"` | Only this site. For several, repeat `--site`: a shop that is [listed twice](alerts.md#quiet-hours) has two names |
+| `journeyguard pause --status` | Shows what is paused, also by a [maintenance window](configuration.md#maintenance), and changes nothing |
+| `journeyguard resume` | Ends the pauses of the sites of the configuration file; with `--site "My Shop"` only of this site |
+
+- **Every pause ends by itself**, so a script that dies half way cannot leave the shop unwatched. Give it a little more time than the deployment needs. A new `pause` takes the place of the one before it.
+- **After every pause, each journey of the paused sites is checked once**, whatever its interval, also when the pause ended by itself: by `start` within seconds, with cron at the next call of `run --due`. If the deployment broke the checkout, that is when you hear about it. A contact form that submits sends one test message after each such pause. If that check cannot run (the browser does not start), it is tried again: with cron at the next call, with `start` after ten minutes and then after growing pauses.
+- `--site` takes the name of the site as it is in the file (capital letters and accents make no difference), or its id, the name of its folder under `runs/` in the data folder.
+- To test the shop while it is still paused, run `journeyguard run --site "My Shop"`: it checks, answers with its exit code, and sends no alert.
+- Work that comes back every week belongs in the configuration file, as a [maintenance window](configuration.md#maintenance). `resume` does not end such a window. After a window, only what became due during it is checked.
+- `/healthz` keeps answering 200 while every site is paused. The exception is a monitor that could not run its last three checks: it answers 503 before the pause and during it, until a check works again.
+
+The pause is a small file, `pause.json`, in `dataDir`. `start`, `run --due` and the dashboard read it, so nothing has to be restarted. The commands therefore need the same configuration file and the same data folder as the monitor, and must be run on the same machine. `pause` prints the path of the file, so you can compare it with the `dataDir` of the monitor. In a script, an empty name (`--site ""`, from a variable that is not set) is refused, and nothing is paused:
+
+```bash
+# Docker Compose, in the folder of docker-compose.yml
+docker compose run --rm journeyguard pause --for 20m
+docker compose run --rm journeyguard resume
+
+# systemd or cron: as the user of the service, so that it can read the file and change it later
+sudo -u journeyguard -H sh -c 'cd /opt/journeyguard && node app/dist/src/bin.js pause --for 20m --config journeyguard.yml'
+sudo -u journeyguard -H sh -c 'cd /opt/journeyguard && node app/dist/src/bin.js resume --config journeyguard.yml'
+```
+
+With cron there is nothing else to set up: `run --due` leaves out what is paused and says so in its output.
+
 ## Changing the configuration
 
 Edit `journeyguard.yml` (and `.env` for new secrets), check it, then restart:
@@ -160,7 +199,7 @@ docker compose up -d --force-recreate     # systemd: sudo systemctl restart jour
 
 ## Backups
 
-Back up three things: `journeyguard.yml`, `.env` (it holds secrets, so keep the copy private) and `dataDir` (one folder per run with JSON, PNG and HTML files, plus `state.json`, the alert state). Losing `dataDir` only loses history. With Docker Compose the data is in a named volume:
+Back up three things: `journeyguard.yml`, `.env` (it holds secrets, so keep the copy private) and `dataDir` (one folder per run with JSON, PNG and HTML files, plus `state.json`, the alert state, and `pause.json` after a pause). Losing `dataDir` only loses history. With Docker Compose the data is in a named volume:
 
 ```bash
 docker run --rm -v journeyguard_journeyguard-data:/data:ro -v "$PWD:/backup" busybox tar czf /backup/journeyguard-data.tgz -C /data .

@@ -1,7 +1,12 @@
 # An agency monitoring several client sites, with Greek reports and alerts under its own brand.
+# The agency hears about every site, except one that a client looks after itself. Each client hears only
+# about its own sites.
 settings:
   interval: 15m
   language: el
+  timezone: Europe/Athens             # the clock that quiet hours and maintenance windows go by
+  quietHours: 23:00-08:00             # messages wait until 08:00, when the journey is checked again
+  remindEvery: 24h                    # while something stays broken (this is the default; "off" for none)
   report:
     brandName: Your Agency
     brandUrl: https://your-agency.example
@@ -9,26 +14,59 @@ settings:
   dashboard:
     host: 0.0.0.0
     password: ${JOURNEYGUARD_PASSWORD}
+    # A link to the dashboard in every alert, also in those to clients. It shows all sites: keep the password to yourself.
     publicUrl: https://monitor.your-agency.example
 
+# Global channels: the alerts of every site arrive here, unless the site says globalAlerts: false.
+# Messages about JourneyGuard itself come here too.
 alerts:
   - type: discord
+    name: Agency Discord
     webhookUrl: ${DISCORD_WEBHOOK_URL}
   - type: email
+    name: Agency support
     smtp: ${SMTP_URL}
     from: monitor@your-agency.example
     to: [support@your-agency.example]
 
+# While the server is backed up, no site is checked.
+maintenance:
+  - every: sunday
+    from: "03:00"
+    to: "05:00"
+    name: Weekly backup
+
 sites:
   - name: Client A – eShop
     url: https://client-a.example     # e.g. https://client-a.gr
+    alerts:                           # Client A also gets the alerts about this site
+      - type: email
+        name: Client A
+        smtp: ${SMTP_URL}
+        from: monitor@your-agency.example
+        to: [owner@client-a.example]
     journeys:
       - preset: website
       - preset: woocommerce
       - preset: contact-form
         options: { path: /epikoinonia/ }
+
+  - name: Client A – Blog
+    url: https://blog.client-a.example
+    alerts: [Client A]                # the same channel, by its name
+    journeys:
+      - preset: website
+
   - name: Client B – Corporate site
     url: https://client-b.example     # e.g. https://client-b.com.cy
+    alerts:
+      - type: telegram
+        name: Client B
+        botToken: ${TELEGRAM_BOT_TOKEN}
+        chatId: ${CLIENT_B_CHAT_ID}
+        language: en                  # Client B reads English; the agency and Client A read Greek
+    globalAlerts: false               # Client B looks after this site itself: the agency is not alerted
+    quietHours: off                   # and wants to know at any hour
     journeys:
       - preset: website
         options: { pages: [/services/, /contact/] }

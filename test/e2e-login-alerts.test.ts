@@ -158,7 +158,7 @@ describe('alerts of a shop that requires login before checkout', () => {
     });
   });
 
-  test('an outage that moves to an earlier stage and back: one alert, and no "working again" until the first fault is seen fixed', async () => {
+  test('an outage that moves to an earlier stage and back: one alert, one "it got worse", and no "working again" until the first fault is seen fixed', async () => {
     await withAlerts(async (engine, received) => {
       const stage = async () => Object.values(await engine.store.readState())[0]!.failedStage;
       shop.setMode('payment');
@@ -177,10 +177,10 @@ describe('alerts of a shop that requires login before checkout', () => {
       shop.setMode('add-to-cart');
       await engine.runAll();
       assert.equal(await stage(), 'Payment');
-      assert.deepEqual(received.map((r) => r.event), ['failure'], 'one outage, one alert, no "working again" yet');
+      assert.deepEqual(received.map((r) => r.event), ['failure', 'worse'], 'one outage, one alert, told once more when the whole site went down, no "working again" yet');
       shop.setMode('none');
       await engine.runAll();
-      assert.deepEqual(received.map((r) => r.event), ['failure', 'recovery']);
+      assert.deepEqual(received.map((r) => r.event), ['failure', 'worse', 'recovery']);
       assert.equal(await stage(), undefined);
     });
   });

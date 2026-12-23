@@ -1,132 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { normalizeConfig } from '../src/config.js';
-import { resolveSites } from '../src/resolve.js';
-import { Engine } from '../src/engine.js';
-import { listen } from '../src/server.js';
-import type { RunResult } from '../src/types.js';
-import { stateKey, type JourneyState } from '../src/store.js';
+import { ATHENS, DAY, LOGIN_BACK, LOGIN_REMINDER, STAGES, STAGES_EL, withTable } from './helpers/table.js';
 import { useDemoShop } from './helpers/demo.js';
 
 useDemoShop();
 
 describe('journey alerts follow one rule table', () => {
-  const STAGES = ['Website', 'Products', 'Cart', 'Checkout', 'Payment'];
-  const STAGES_EL = ['Ιστοσελίδα', 'Προϊόντα', 'Καλάθι', 'Ταμείο', 'Πληρωμή'];
-  type Sent = { event: string; title: string; text: string };
-  interface Table {
-    /**
-     * Plays the steps; for each run, the events that were sent ("-" for none, "a+b" for two). A step is
-     * pass, no-card (a pass where the card is not offered), login, fail:Stage or blocked:Stage, +Nd for time going by, hook:down / hook:up for the
-     * channel. "~Stage" after a run makes that stage slow: it passes with a warning. The closing
-     * message of a login shop is a "recovery" event with its own wording: it is shown as "login-back".
-     */
-    play: (steps: string) => Promise<string[]>;
-    sent: Sent[];
-    state: () => Promise<JourneyState | undefined>;
-    /** Starts a new journey history, optionally from a stored state. */
-    reset: (state?: object) => Promise<void>;
-    /** Changes the report language, as an owner who edits `language` does. Greek runs carry Greek stage names. */
-    language: (lang: 'en' | 'el' | 'es') => void;
-  }
-  const LOGIN_BACK = /loads again and asks customers to log in|φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν|vuelve a cargarse y pide a los clientes que inicien sesión/;
-  const LOGIN_REMINDER = /only checked up to the checkout login/;
-  const DAY = 86_400_000;
-
-  async function withTable(body: (t: Table) => Promise<void>): Promise<void> {
-    const sent: Sent[] = [];
-    let down = false;
-    const hook = http.createServer((req, res) => {
-      let data = '';
-      req.on('data', (c) => (data += c));
-      req.on('end', () => {
-        if (down) res.statusCode = 503;
-        else sent.push(JSON.parse(data));
-        res.end('ok');
-      });
-    });
-    const port = await listen(hook, '127.0.0.1', 0);
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'jg-table-'));
-    try {
-      const config = normalizeConfig({
-        settings: { dataDir: dir },
-        alerts: [{ type: 'webhook', url: `http://127.0.0.1:${port}/hook` }],
-        sites: [{ name: 'Demo', url: 'http://127.0.0.1:9/', journeys: [{ preset: 'woocommerce', interval: '15m' }] }],
-      });
-      const sites = resolveSites(config);
-      const site = sites[0]!;
-      const journey = site.journeys[0]!;
-      const engine = new Engine(config, sites);
-      const key = stateKey(site.id, journey.id);
-      const record = (run: RunResult) => (engine as unknown as { record: (s: typeof site, j: typeof journey, r: RunResult) => Promise<void> }).record(site, journey, run);
-      let clock = Date.parse('2026-03-01T08:00:00Z');
-      let n = 0;
-      let names = STAGES;
-      const makeRun = (step: string): RunResult => {
-        const [shape, slow] = step.split('~') as [string, string | undefined];
-        assert.ok(slow === undefined || STAGES.includes(slow), `unknown stage in "${step}"`);
-        const [what, at] = shape === 'login' ? ['login', 'Checkout'] : shape === 'no-card' ? ['pass'] : shape.split(':');
-        const stop = at ? STAGES.indexOf(at) : STAGES.length;
-        assert.ok(['pass', 'login', 'fail', 'blocked'].includes(what!) && stop >= 0, `unknown step "${shape}"`);
-        const reason = what === 'login' ? 'The shop requires customers to log in before checkout, so the guest check stops here.' : 'A firewall stopped the check.';
-        return {
-          id: `run-${String(++n).padStart(5, '0')}`,
-          siteId: site.id,
-          siteName: site.name,
-          siteUrl: site.url,
-          journeyId: journey.id,
-          journeyName: journey.name,
-          status: what === 'fail' ? 'failed' : what === 'pass' && !slow ? 'passed' : 'warning',
-          inconclusive: what === 'login' || what === 'blocked' ? true : undefined,
-          failedStage: what === 'fail' ? names[stop] : undefined,
-          startedAt: new Date(clock).toISOString(),
-          durationMs: 1000,
-          attempts: 1,
-          stages: names.map((name, i) =>
-            i < stop
-              ? { name, status: STAGES[i] === slow ? ('warning' as const) : ('passed' as const), durationMs: 1, steps: [] }
-              : i === stop && what === 'fail'
-                ? { name, status: 'failed' as const, durationMs: 1, steps: [], error: `HTTP 500 on ${site.url}` }
-                : { name, status: 'not_tested' as const, durationMs: 1, steps: [], reason: i === stop ? reason : undefined },
-          ),
-          hints: what === 'login' ? [{ id: 'login-required', severity: 'info', title: 'The shop requires login before checkout', detail: 'This is how the shop is set up.' }] : [],
-          info: what === 'login' ? { loginRequired: true } : {},
-          payments: what === 'pass' ? { cart: '/product/coffee/', methods: [...(shape === 'no-card' ? [] : [{ id: 'stripe', label: 'Card' }]), { id: 'cod', label: 'Cash on delivery' }] } : undefined,
-        };
-      };
-      await body({
-        sent,
-        state: async () => (await engine.store.readState())[key],
-        reset: async (state) => engine.store.writeState(state ? { [key]: state as JourneyState } : {}),
-        language: (lang) => {
-          config.settings.language = lang;
-          names = lang === 'el' ? STAGES_EL : STAGES;
-        },
-        play: async (steps) => {
-          const out: string[] = [];
-          for (const step of steps.split(/,\s*/)) {
-            const days = /^\+(\d+)d$/.exec(step);
-            if (days) clock += Number(days[1]) * 86_400_000;
-            else if (step.startsWith('hook:')) down = step === 'hook:down';
-            else {
-              clock += 15 * 60_000;
-              const before = sent.length;
-              await record(makeRun(step));
-              out.push(sent.slice(before).map((m) => (m.event === 'recovery' && LOGIN_BACK.test(m.title) ? 'login-back' : m.event)).join('+') || '-');
-            }
-          }
-          return out;
-        },
-      });
-    } finally {
-      hook.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
   const CLOSES = /can no longer be confirmed as fixed/;
 
   test('R1: fail:Checkout -> failure alert, now open; closed by pass; fail:Checkout -> failure alert again', async () => {
@@ -138,12 +17,12 @@ describe('journey alerts follow one rule table', () => {
     });
   });
 
-  test('R2: fail:Payment, fail:Payment, fail:Website, fail:Products -> one alert, and Payment stays the stage to see fixed', async () => {
+  test('R2: fail:Payment, fail:Payment, fail:Website, fail:Products -> one alert (and R10 for the website), and Payment stays the stage to see fixed', async () => {
     await withTable(async (t) => {
-      assert.deepEqual(await t.play('fail:Payment, fail:Payment, fail:Website, fail:Products'), ['failure', '-', '-', '-']);
+      assert.deepEqual(await t.play('fail:Payment, fail:Payment, fail:Website, fail:Products'), ['failure', '-', 'worse', '-']);
       assert.equal((await t.state())!.failedStage, 'Payment');
-      // Also after a reminder: there is no second alert for another stage while one is open.
-      assert.deepEqual(await t.play('blocked:Website, +2d, blocked:Website, fail:Products, fail:Payment, fail:Checkout'), ['-', 'untested', '-', '-', '-']);
+      // Also after a "not tested" reminder: there is no second alert for another stage while one is open.
+      assert.deepEqual(await t.play('blocked:Website, +2d, blocked:Website, fail:Products, fail:Payment, fail:Checkout'), ['-', 'untested', 'reminder', '-', '-']);
       assert.equal((await t.state())!.failedStage, 'Payment');
       // A later stage that fails becomes the one to see fixed.
       await t.reset();
@@ -156,7 +35,7 @@ describe('journey alerts follow one rule table', () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('fail:Checkout, +1d, pass, pass'), ['failure', 'recovery', '-']);
       assert.match(t.sent[1]!.title, /working again/);
-      assert.match(t.sent[1]!.text, /Downtime: 24/, 'the downtime is in the message');
+      assert.match(t.sent[1]!.text, /Downtime: 1 day$/m, 'the downtime is in the message');
       const s = (await t.state())!;
       assert.deepEqual([s.alerted, s.failedStage, s.failingSince], ['recovery', undefined, undefined]);
     });
@@ -207,7 +86,7 @@ describe('journey alerts follow one rule table', () => {
       assert.deepEqual(await t.play('+2d, blocked:Checkout, blocked:Checkout, blocked:Website'), ['untested', '-', '-']);
       const after = (await t.state())!;
       assert.deepEqual([after.alerted, after.failedStage, after.failingSince], ['failure', 'Payment', before.failingSince]);
-      assert.deepEqual(await t.play('fail:Payment, blocked:Payment, pass, fail:Payment'), ['-', '-', 'recovery', 'failure']);
+      assert.deepEqual(await t.play('fail:Payment, blocked:Payment, pass, fail:Payment'), ['reminder', '-', 'recovery', 'failure']);
     });
   });
 
@@ -257,25 +136,41 @@ describe('journey alerts follow one rule table', () => {
     });
   });
 
-  test('in 300 random sequences, with slow stages, every failure alert is closed by exactly one message, none is sent twice, and each message, reminders included, is the one the table gives', async () => {
+  /** Plays random stories against the rule table written down a second time, and returns every kind of message they led to. */
+  /** Messages that wait as one: the same news in other words. */
+  const SLOTS: Record<string, string> = { worse: 'reminder', 'login-back': 'recovery', 'quiet-outage': 'failure', 'login-started closes': 'login-started', 'login-reminder': 'untested' };
+  async function randomStories(count: number, steps: string[], quiet?: 'hold' | 'send'): Promise<string[]> {
     let seed = 20261220;
     const pick = <T>(list: T[]): T => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return list[(seed >> 8) % list.length]!;
     };
-    const steps = ['pass', 'pass', 'pass', 'no-card', 'no-card', 'login', 'login', 'fail:Website', 'fail:Products', 'fail:Checkout', 'fail:Payment', 'blocked:Website', 'blocked:Checkout', 'blocked:Payment', '+2d'];
     const slow = ['', '', '', '~Website', '~Products', '~Cart', '~Checkout'];
     const CHECKOUT = STAGES.indexOf('Checkout');
+    const SLACK = 90_000; // a tenth of the 15 minutes between two runs
+    const QUARTER = 15 * 60_000; // every run of a story is on a quarter of an hour
+    const isQuiet = (ms: number) => {
+      const wall = new Date(ms).toLocaleTimeString('en-GB', { timeZone: ATHENS, hour: '2-digit', minute: '2-digit' });
+      return quiet !== undefined && (wall >= '23:00' || wall < '08:00');
+    };
     const seen = new Set<string>();
     await withTable(async (t) => {
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < count; i++) {
         await t.reset();
-        // The model: the rule table, written down a second time.
+        await t.play('alerts:on');
         let open = false;
-        let toFix = -1; // the furthest stage that failed while the alert has been open
+        let failing = false; // an outage goes on, told or not
+        let since = 0; // its first failed run
+        let toFix = -1; // the furthest stage that failed in it
+        let toldAt = -1; // the earliest stage the owner was told about (R10)
+        let lastTold = 0; // the last message about it (R9)
+        let again: number | undefined; // R13: since when it fails again, while nobody was told about that
+        let past = 0; // R11: how many such outages are over
+        let pastToFix = -1;
+        let held: Record<string, number> = {}; // what quiet hours kept back, with the end of the first ones
+        let silent = false; // runs with --no-alerts
         let loginShop = false; // the mark
         let guestBought = false; // a guest got through the checkout since the journey was last marked
-        let time = 0; // only differences count
         let untestedSince: number | undefined; // since when every run has been "not tested"
         let loginAt: number | undefined; // the last of those runs that reached the login
         let loginReminded = false; // R8, once for as long as the shop asks for a login
@@ -286,45 +181,83 @@ describe('journey alerts follow one rule table', () => {
         const trail: string[] = [];
         for (let j = 0; j < 18; j++) {
           let step = pick(steps);
-          if (!step.startsWith('+')) step += pick(slow);
+          if (step.startsWith('alerts:')) silent = step === 'alerts:off';
+          else if (!step.startsWith('+')) step += pick(slow);
           const from = t.sent.length;
           const [events] = await t.play(step);
+          const time = t.now();
           trail.push(`${step} -> ${events ?? ''}`);
-          if (events === undefined) {
-            time += 2 * DAY; // "+2d"
-            continue;
-          }
-          time += 15 * 60_000;
+          if (events === undefined) continue;
           const where = trail.join(' | ');
           const shape = step.split('~')[0]!;
           const [what, at] = shape === 'no-card' ? ['pass'] : shape.split(':');
           // The first stage that did not work in this run. A slow stage works, so the model never looks at "~".
           const reached = what === 'pass' ? STAGES.length : what === 'login' ? CHECKOUT : STAGES.indexOf(at!);
+
           const expected: string[] = [];
+          const called = new Set<string>();
+          /** True when the message is sent now. */
+          const say = (name: string): boolean => {
+            const slot = SLOTS[name] ?? name;
+            called.add(slot);
+            if (silent) return false;
+            const waited = held[slot] !== undefined && time >= held[slot]!;
+            if (isQuiet(time) && !waited && !(quiet === 'send' && (name === 'failure' || name === 'worse'))) {
+              let end = time;
+              while (isQuiet(end)) end += QUARTER;
+              held[slot] ??= end;
+              return false;
+            }
+            expected.push(name);
+            called.delete(slot);
+            return true;
+          };
+
           if (reached > CHECKOUT) {
             guestBought = true;
             loginShop = false; // only a guest who gets through the checkout clears the mark
             loginReminded = false;
           }
+          /** What shows in this run that a fault at this stage is gone: R3 and R4, or R5 (also where no guest was ever seen to buy). */
+          const over = (stage: number) => (what === 'pass' || stage < reached ? 'recovery' : what === 'login' && (loginShop || !guestBought) ? 'login-back' : undefined);
           if (what === 'fail') {
-            if (!open) expected.push('failure'); // R1; R2 otherwise
-            toFix = open ? Math.max(toFix, reached) : reached;
-            open = true;
-          } else {
-            if (open && (what === 'pass' || toFix < reached)) {
-              expected.push('recovery'); // R3, R4
-              open = false;
+            // R13: it was seen working since, and the message that says so waits for the morning.
+            if (quiet === 'send' && open && held.recovery !== undefined) again = time;
+            if (!failing) [since, toFix] = [time, -1];
+            failing = true;
+            toFix = Math.max(toFix, reached);
+            if (again !== undefined) {
+              if (say('failure')) [since, toldAt, lastTold, again] = [again, reached, time, undefined];
+            } else if (!open) {
+              open = say('failure'); // R1
+              if (open) [toldAt, lastTold, past, pastToFix] = [reached, time, 0, -1];
+            } else if (reached < toldAt) {
+              if (say('worse')) [toldAt, lastTold] = [reached, time]; // R10
+            } else if (time - lastTold >= (lastTold - since >= 7 * DAY - SLACK ? 7 * DAY : DAY) - SLACK) {
+              if (say('reminder')) lastTold = time; // R9
             }
+          } else {
+            const how = failing ? over(toFix) : undefined;
+            if (how) again = undefined;
+            if (how && open) {
+              if (say(how)) open = failing = false;
+            } else if (how) {
+              if (held.failure !== undefined) [past, pastToFix] = [past + 1, Math.max(pastToFix, toFix)];
+              failing = false;
+            }
+            if (past && over(pastToFix) && say('quiet-outage')) [past, pastToFix] = [0, -1]; // R11
             if (what === 'login') {
-              if (!loginShop && guestBought) {
-                expected.push(open ? 'login-started closes' : 'login-started'); // R6, with proof only
+              if (loginShop || !guestBought) loginShop = true;
+              else if (say(open && !how ? 'login-started closes' : 'login-started')) {
+                // R6, with proof only
                 guestBought = false;
+                loginShop = true;
                 untestedSince = time; // the day until the login reminder counts from the notice
-              } else if (open) {
-                expected.push('login-back'); // R5, also where no guest was ever seen to buy
+                // Seen fixed, and only its "working again" waits: that message closes it, not the notice.
+                const closes = open && !how;
+                if (closes || held.failure !== undefined) failing = false;
+                if (closes) [open, again] = [false, undefined];
               }
-              open = false;
-              loginShop = true;
             }
           }
           // R8: a run that tested everything or failed ends every "not tested" stretch.
@@ -336,14 +269,8 @@ describe('journey alerts follow one rule table', () => {
             if (what === 'login') {
               loginAt = time; // reaching the login ends a stretch of runs stopped before it
               reminded = false;
-              if (!loginReminded && time - untestedSince >= DAY) {
-                expected.push('login-reminder');
-                loginReminded = true;
-              }
-            } else if (!reminded && time - (loginAt ?? untestedSince) >= DAY) {
-              expected.push('untested');
-              reminded = true;
-            }
+              if (loginShop && !loginReminded && time - untestedSince >= DAY) loginReminded = say('login-reminder');
+            } else if (!reminded && time - (loginAt ?? untestedSince) >= DAY) reminded = say('untested');
           }
           // R12: only a check that passed the payment stage says anything about the methods.
           if (shape === 'pass' && time >= silentUntil) {
@@ -351,20 +278,31 @@ describe('journey alerts follow one rule table', () => {
             cardMissing = 0;
           } else if (shape === 'no-card') {
             if (cardSeen < 3) cardSeen = 0;
-            else if (++cardMissing === 2) {
-              expected.push('payment-change');
+            else if (++cardMissing >= 2 && say('payment-change')) {
               cardSeen = cardMissing = 0;
               silentUntil = time + 30 * DAY;
             }
           }
+          // Held messages this run did not call for: only those it could not judge keep waiting.
+          const unknown: Record<string, boolean> = {
+            failure: past > 0 || (failing && !open),
+            recovery: open && what !== 'fail',
+            reminder: open && what !== 'fail',
+            'login-started': !loginShop && what !== 'pass',
+            'payment-change': what !== 'pass',
+          };
+          held = Object.fromEntries(Object.entries(held).filter(([slot]) => called.has(slot) || unknown[slot]));
+
           const names = t.sent.slice(from).map((m) =>
-            m.event === 'login-started' && CLOSES.test(m.text)
-              ? 'login-started closes'
-              : m.event === 'recovery' && LOGIN_BACK.test(m.title)
-                ? 'login-back'
-                : m.event === 'untested' && LOGIN_REMINDER.test(m.title)
-                  ? 'login-reminder'
-                  : m.event,
+            m.quietOutage
+              ? 'quiet-outage'
+              : m.event === 'login-started' && CLOSES.test(m.text)
+                ? 'login-started closes'
+                : m.event === 'recovery' && LOGIN_BACK.test(m.title)
+                  ? 'login-back'
+                  : m.event === 'untested' && LOGIN_REMINDER.test(m.title)
+                    ? 'login-reminder'
+                    : m.event,
           );
           assert.deepEqual(names, expected, where);
           for (const name of names) seen.add(name);
@@ -374,10 +312,25 @@ describe('journey alerts follow one rule table', () => {
           assert.equal(now.loginStage, loginShop ? 'Checkout' : undefined, where);
           assert.equal(now.guestPassed!.includes('Checkout'), guestBought, where);
           assert.equal(now.loginReminded === true, loginReminded, where);
+          assert.deepEqual(Object.fromEntries(Object.entries(now.held ?? {}).map(([slot, end]) => [slot, Date.parse(end)])), held, where);
         }
       }
-    });
-    assert.deepEqual([...seen].sort(), ['failure', 'login-back', 'login-reminder', 'login-started', 'login-started closes', 'payment-change', 'recovery', 'untested'], 'the sequences reached every kind of message');
+    }, quiet && { timezone: ATHENS, quietHours: { from: '23:00', to: '08:00', failures: quiet } });
+    return [...seen].sort();
+  }
+
+  const EVERY_MESSAGE = ['failure', 'login-back', 'login-reminder', 'login-started', 'login-started closes', 'payment-change', 'recovery', 'reminder', 'untested', 'worse'];
+  const STEPS = ['pass', 'pass', 'pass', 'no-card', 'no-card', 'login', 'login', 'fail:Website', 'fail:Products', 'fail:Checkout', 'fail:Payment', 'blocked:Website', 'blocked:Checkout', 'blocked:Payment'];
+
+  test('in 300 random sequences, with slow stages, every failure alert is closed by exactly one message, none is sent twice, and each message, reminders included, is the one the table gives', async () => {
+    assert.deepEqual(await randomStories(300, [...STEPS, '+2d']), EVERY_MESSAGE, 'the sequences reached every kind of message');
+  });
+
+  test('in 400 random sequences by day and by night, quiet hours hold every message and lose none; with failures: send only the alert about a new problem and "it got worse" come through', async () => {
+    const steps = [...STEPS, 'fail:Payment', 'fail:Website', '+3h', '+3h', '+5h', '+7h', '+2d', '+2d', 'pass', 'no-card', 'login', 'alerts:off', 'alerts:on', 'alerts:on', 'alerts:on'];
+    assert.deepEqual(await randomStories(250, steps, 'hold'), [...EVERY_MESSAGE, 'quiet-outage'].sort());
+    // Nothing is told afterwards here: the alert about a new problem never waits.
+    assert.deepEqual(await randomStories(Number(process.env.JG_STORIES ?? 150), steps, 'send'), EVERY_MESSAGE);
   });
 
   test('login~Website, fail:Checkout~Website, login~Website -> alert, the login is back; fail:Products, blocked:Checkout~Products -> "working again"; fail:Checkout, pass~Cart -> "working again"', async () => {
@@ -396,10 +349,10 @@ describe('journey alerts follow one rule table', () => {
     });
   });
 
-  test('login~Website, fail:Checkout~Website, login~Website, login~Website, fail:Checkout~Website, fail:Website, login~Website -> alert, the login is back, alert, nothing for the site going down, the login is back', async () => {
+  test('login~Website, fail:Checkout~Website, login~Website, login~Website, fail:Checkout~Website, fail:Website, login~Website -> alert, the login is back, alert, "it got worse" for the site going down, the login is back', async () => {
     await withTable(async (t) => {
       // A login shop whose homepage is slow on every check: its checkout fails, comes back, fails again, then the whole site goes down and comes back.
-      assert.deepEqual(await t.play('login~Website, fail:Checkout~Website, login~Website, login~Website, fail:Checkout~Website, fail:Website, login~Website'), ['-', 'failure', 'login-back', '-', 'failure', '-', 'login-back']);
+      assert.deepEqual(await t.play('login~Website, fail:Checkout~Website, login~Website, login~Website, fail:Checkout~Website, fail:Website, login~Website'), ['-', 'failure', 'login-back', '-', 'failure', 'worse', 'login-back']);
       const s = (await t.state())!;
       assert.deepEqual([s.alerted, s.failedStage, s.loginStage], ['recovery', undefined, 'Checkout']);
       assert.ok(!t.sent.some((m) => m.event === 'login-started'));
@@ -410,7 +363,7 @@ describe('journey alerts follow one rule table', () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('login, fail:Checkout'), ['-', 'failure']);
       assert.equal((await t.state())!.loginStage, 'Checkout');
-      assert.deepEqual(await t.play('fail:Checkout, blocked:Checkout, fail:Website, login'), ['-', '-', '-', 'login-back']);
+      assert.deepEqual(await t.play('fail:Checkout, blocked:Checkout, fail:Website, login'), ['-', '-', 'worse', 'login-back']);
       assert.equal((await t.state())!.loginStage, 'Checkout');
       assert.deepEqual(await t.play('fail:Payment'), ['failure']);
       assert.equal((await t.state())!.loginStage, undefined);
@@ -435,7 +388,7 @@ describe('journey alerts follow one rule table', () => {
         assert.match(msg.title, says[lang][0]!, lang);
         assert.match(msg.text, says[lang][1]!, lang);
         assert.doesNotMatch(`${msg.title}\n${msg.text}`, says[lang][2]!, lang);
-        assert.match(msg.text, /24/, 'how long it lasted is in the message');
+        assert.match(msg.text, /: 1 (day|ημέρα|día)$/m, 'how long it lasted is in the message');
       }
     });
   });
@@ -540,7 +493,7 @@ describe('journey alerts follow one rule table', () => {
       // 0.1.1 reported a login shop as failed and alerted it. No failed stage, no tested stages, no mark.
       await t.reset({ status: 'failed', since: at, lastRunAt: at, lastRunId: 'r-old', alerted: 'failure', failingSince: at });
       assert.deepEqual(await t.play('login, login, login, fail:Checkout, login'), ['login-back', '-', '-', 'failure', 'login-back']);
-      assert.match(t.sent[0]!.text, /Downtime: 48/, 'the downtime is counted from the 0.1.1 alert');
+      assert.match(t.sent[0]!.text, /Downtime: 2 days/, 'the downtime is counted from the 0.1.1 alert');
       // The same state on a shop that works in full again.
       await t.reset({ status: 'failed', since: at, lastRunAt: at, lastRunId: 'r-old', alerted: 'failure', failingSince: at });
       assert.deepEqual(await t.play('fail:Checkout, blocked:Checkout, pass'), ['-', '-', 'recovery']);

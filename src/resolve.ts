@@ -1,7 +1,8 @@
-import type { Config, JourneyConfig, Language, ResolvedJourney, ResolvedSite, SiteConfig, Stage } from './types.js';
+import type { AlertConfig, Config, JourneyConfig, Language, ResolvedJourney, ResolvedSite, SiteConfig, Stage } from './types.js';
 import { PRESETS } from './presets/index.js';
 import { describeStep } from './steps.js';
 import { ConfigError } from './config.js';
+import { uniqueChannels } from './alerts/routing.js';
 import { parseDuration, slugify } from './util.js';
 
 /**
@@ -16,7 +17,7 @@ export function journeyKey(j: JourneyConfig): string {
   return discriminator ? `${j.preset} ${String(discriminator)}` : (j.preset ?? 'journey');
 }
 
-function resolveJourney(site: SiteConfig, j: JourneyConfig, id: string, fallbackInterval: string, lang: Language): ResolvedJourney {
+function resolveJourney(site: SiteConfig, j: JourneyConfig, id: string, fallbackInterval: string, lang: Language, siteAlerts: AlertConfig[], remindEvery: number): ResolvedJourney {
   let name: string;
   let stages: Stage[];
   let presetInterval: string | undefined;
@@ -44,16 +45,27 @@ function resolveJourney(site: SiteConfig, j: JourneyConfig, id: string, fallback
     stages,
     intervalMs: parseDuration(j.interval ?? presetInterval ?? site.interval ?? fallbackInterval),
     retries: j.retries ?? presetRetries,
+    alerts: uniqueChannels([...(j.alerts ?? []), ...siteAlerts]),
+    remindEveryMs: j.remindEvery ?? site.remindEvery ?? remindEvery,
   };
 }
 
-export function resolveSites(config: Config, filter?: string): ResolvedSite[] {
+/** A name as people compare it: case and accents do not matter. */
+const plainName = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+
+/** Whether a person means this site: by its name or by its id. An empty name means none: in a script it is a variable that was not set. */
+export const isNamed = (site: { name: string; id: string }, name: string): boolean => plainName(site.name) === plainName(name) || site.id === name;
+
+export function resolveSites(config: Config): ResolvedSite[] {
   const problems: string[] = [];
   const siteIds = new Map<string, string>();
   const resolved = config.sites.map((site) => {
     const id = slugify(site.name);
     if (siteIds.has(id)) problems.push(`sites: "${site.name}" and "${siteIds.get(id)}" would share the id "${id}"; give each site a distinct name`);
     siteIds.set(id, site.name);
+
+    const globalAlerts = site.globalAlerts !== false;
+    const alerts = uniqueChannels([...(site.alerts ?? []), ...(globalAlerts ? config.alerts : [])]);
 
     // IDs are assigned to every journey, enabled or not, before anything is filtered out.
     const journeyIds = new Map<string, string>();
@@ -67,10 +79,21 @@ export function resolveSites(config: Config, filter?: string): ResolvedSite[] {
       }
       journeyIds.set(jid, key);
       if (j.enabled === false) return;
-      journeys.push(resolveJourney(site, j, jid, config.settings.interval, config.settings.language));
+      journeys.push(resolveJourney(site, j, jid, config.settings.interval, config.settings.language, alerts, config.settings.remindEvery));
     });
-    return { id, name: site.name, url: site.url, headers: site.headers ?? {}, journeys };
+    return {
+      id,
+      name: site.name,
+      url: site.url,
+      headers: site.headers ?? {},
+      journeys,
+      alerts,
+      globalAlerts,
+      timezone: site.timezone ?? config.settings.timezone,
+      quietHours: site.quietHours === undefined ? config.settings.quietHours : (site.quietHours ?? undefined),
+      maintenance: [...config.maintenance, ...(site.maintenance ?? [])],
+    };
   });
   if (problems.length) throw new ConfigError(problems);
-  return resolved.filter((s) => !filter || s.name.toLowerCase() === filter.toLowerCase() || s.id === slugify(filter));
+  return resolved;
 }
