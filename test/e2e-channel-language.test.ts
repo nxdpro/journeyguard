@@ -90,6 +90,18 @@ describe('a language per channel, with real checks', () => {
       ['payment-hidden', woo(), 'payment-hidden'],
       ['required-field-everywhere', woo(), 'product-input'],
       ['side-basket', woo(), 'overlay'],
+      ['order-review-stale', woo(), 'order-locked'],
+      ['steps-script-gone', woo(), 'order-steps'],
+      ['payment-not-abroad', woo(), 'payment-address'],
+      ['payment-elsewhere-only', woo(), 'payment-address'],
+      ['no-checkout-button', woo(), 'checkout-button'],
+      ['no-way-to-checkout', woo(), 'checkout-button'],
+      ['login-redirect', woo(), 'login-required'],
+      ['login-in-place', woo(), 'login-required'],
+      ['login-in-place-cart', woo(), 'login-required'],
+      ['password-checkout', woo(), 'password'],
+      ['order-button-hidden-badge', woo(), 'order-button-hidden'],
+      ['steps-order-transparent', woo(), 'order-button-step'],
       ['redirect-loop', contact, 'redirect-loop'],
       ['permalinks', contact, 'permalinks'],
       ['page-gone', contact, 'not-found'],
@@ -105,7 +117,7 @@ describe('a language per channel, with real checks', () => {
         const { title, text, telegramHtml, emailHtml } = buildMessage(read, kind, to);
         assert.doesNotMatch(JSON.stringify([title, text, telegramHtml, emailHtml, read.stages.map((s) => [s.name, s.reason, s.error])]), GREEK, `${mode}: ${to}`);
         // The reason itself is translated when it is shown.
-        const said = run!.stages.map((s) => s.error ?? (s.status === 'not_tested' ? s.reason : undefined)).find(Boolean)!;
+        const said = run!.stages.map((s) => s.error ?? (s.status === 'not_tested' || s.status === 'warning' ? s.reason : undefined)).find(Boolean)!;
         if (to === 'es') assert.notEqual(localizeError(said, to), said, `${mode}: ${said}`);
       }
     }

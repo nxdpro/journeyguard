@@ -19,14 +19,14 @@ export { translateRun } from './translate.js';
  * the failure alert that reached a channel until the one message that closes it.
  *
  *   R1  FAILED, no open alert                           failure alert; it is now open
- *   R2  FAILED, an alert is open                        nothing, except for R9 and R10; the furthest
- *                                                       failed stage is kept
+ *   R2  FAILED, an alert is open                        nothing, except for R9, R10 and R13; the
+ *                                                       furthest failed stage is kept
  *   R3  PASSED, an alert is open                        "working again"; closed
  *   R4  INCONCLUSIVE, open, the stage to see fixed
  *       passed in this run                              "working again"; closed
  *   R5  INCONCLUSIVE at the login, open, a login shop
  *       or a shop no guest was ever seen to buy from,
- *       every stage before the checkout passed          "the checkout page loads again and asks customers
+ *       every stage before the checkout passed          "the cart or the checkout page loads again and asks customers
  *                                                       to log in"; closed (its healthy result)
  *   R6  INCONCLUSIVE at the login, not a login shop,
  *       a guest got through the checkout before         the login notice, once; it closes an open alert
@@ -52,17 +52,16 @@ export { translateRun } from './translate.js';
  *       checks in a row that read the methods           nothing, and that method is not mentioned again
  *                                                       for 30 days, or until it was offered again for
  *                                                       a week without a gap
- *   R13 FAILED, an alert is open, quiet hours with
- *       `failures: send` hold its "working again"      a new outage: failure alert at once, which also
- *                                                       names the earlier one, in place of its "working
- *                                                       again"
+ *   R13 FAILED, an alert is open, quiet hours hold
+ *       its "working again"                             a new outage: a failure alert, which also names
+ *                                                       the earlier one, in place of its "working again"
  *
  * "Passed" for a stage means it ran and did not fail: a stage with a warning (a slow page) works.
  * A "login shop" carries the mark `loginStage` in its state. The mark is set by the notice, or without
  * a word when a run stops at the login and no guest was ever seen to get through that stage; it is
  * cleared only when a guest gets through it.
  *
- * Quiet hours hold every message of this table. With `failures: send` R1 and R10 are not held. A held
+ * Quiet hours hold every message of this table. With `failures: send` R1, R10 and R13 are not held. A held
  * message counts as not delivered, so it is due again, and the journey is checked again when quiet hours
  * end: that run decides what is sent. No message waits through a second quiet period: that it has waited
  * is remembered until it is delivered or no longer due, whatever the runs in between could tell or send
@@ -142,19 +141,19 @@ export const NO_OUTAGE = {
   toldStages: undefined,
   recoveredAt: undefined,
   brokeAgain: undefined,
+  outages: undefined,
 } satisfies Partial<JourneyState>;
 
 /**
- * R13: with `failures: send` the owner is woken for a new problem. One that comes after a repair is new, also when
- * "working again" still waits for the morning: without this the open alert would hide it. Everywhere else the same
- * outage goes on (R2), and here too until the alert about the new one was delivered: a check that could not send it
- * (paused, --no-alerts, a refused message) must not take away the "working again" the owner is waiting for.
+ * R13: a problem that comes after a repair is new, also when the "working again" of the one before still waits for
+ * the end of quiet hours: without this the open alert would hide it. Until the alert about the new one was
+ * delivered the first outage goes on (R2): a check that could not send it (paused, --no-alerts, a refused message)
+ * must not take away the "working again" the owner is waiting for.
  */
-export function brokeAgain(prev: JourneyState | undefined, run: RunResult, quietHours: QuietHours | undefined): JourneyState['brokeAgain'] {
+export function brokeAgain(prev: JourneyState | undefined, run: RunResult): JourneyState['brokeAgain'] {
   if (prev?.alerted !== 'failure' || seenFixed(prev, run)) return undefined;
-  if (prev.brokeAgain) return prev.brokeAgain;
-  if (run.status !== 'failed' || quietHours?.failures !== 'send' || !prev.recoveredAt || !prev.held?.recovery) return undefined;
-  return { repairedAt: prev.recoveredAt, since: run.startedAt };
+  if (prev.brokeAgain || run.status !== 'failed') return prev.brokeAgain;
+  return prev.recoveredAt && prev.held?.recovery ? { repairedAt: prev.recoveredAt, since: run.startedAt } : undefined;
 }
 
 /**
@@ -188,7 +187,7 @@ export function heldKind(msg: AlertMessage): HeldKind {
 export function stillWaiting(kinds: HeldKind[], due: Set<HeldKind>, run: RunResult, next: JourneyState): HeldKind[] {
   const open = next.alerted === 'failure';
   const cannotTell: Record<HeldKind, boolean> = {
-    failure: next.quietOutage !== undefined || (!open && next.failingSince !== undefined),
+    failure: next.quietOutage !== undefined || next.brokeAgain !== undefined || (!open && next.failingSince !== undefined),
     recovery: open && run.status !== 'failed',
     reminder: open && run.status !== 'failed',
     'login-started': next.loginStage === undefined && (run.status === 'failed' || !!run.inconclusive),
@@ -293,13 +292,13 @@ export function guestPassedStages(prev: JourneyState | undefined, run: RunResult
  * The stage that must be seen passing before an outage counts as over: the furthest one that failed
  * while it lasted, not the last one. A shop whose payment broke and that was then down for one run
  * is not "working again" because the next run got past the homepage and was stopped (firewall,
- * CAPTCHA, login) before the payment. An alert that is open without a remembered stage (written by
- * 0.1.1, or after the report language changed) never gets one: a stage that fails later says nothing
- * about the fault that was alerted, so only R3 and R5 close such an alert.
+ * CAPTCHA, login) before the payment. An outage without a remembered stage (written by 0.1.1, or after
+ * the report language changed) never gets one: a stage that fails later says nothing about the fault
+ * before it, so only R3 and R5 end such an outage.
  */
 export function outageStage(prev: JourneyState | undefined, run: RunResult): string | undefined {
   if (run.status !== 'failed') return prev?.failedStage;
-  if (prev?.alerted === 'failure' && prev.failedStage === undefined) return undefined;
+  if ((prev?.alerted === 'failure' || prev?.failingSince) && prev.failedStage === undefined) return undefined;
   const order = run.stages.map((s) => s.name);
   const before = prev?.failedStage ? order.indexOf(prev.failedStage) : -1;
   const now = run.failedStage ? order.indexOf(run.failedStage) : -1;

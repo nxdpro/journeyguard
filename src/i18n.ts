@@ -16,15 +16,15 @@ const STRINGS = {
     reminderStops: 'Reminders stop by themselves as soon as it works again.',
     nowAlsoFailing: 'Now also failing',
     reportedEarlier: 'Reported earlier',
-    quietOutage: '«{journey}» did not work from {from} to {to}',
-    quietOutageDates: '«{journey}» did not work from {from} to {to}',
-    quietOutages: '«{journey}» stopped working {count} times between {from} and {to}',
-    quietOutagesDates: '«{journey}» stopped working {count} times between {from} and {to}',
+    quietOutage: '“{journey}” did not work from {from} to {to}',
+    quietOutageDates: '“{journey}” did not work from {from} to {to}',
+    quietOutages: '“{journey}” stopped working {count} times between {from} and {to}',
+    quietOutagesDates: '“{journey}” stopped working {count} times between {from} and {to}',
     duringQuietHours: ', during your quiet hours',
     quietOutageOver: 'It works now.',
-    quietOutageBefore: 'After that it worked again, until this new problem.',
-    quietOutageLoginBack: 'The checkout page now loads again and asks customers to log in.',
-    quietOutageDetail: 'You were not told at the time because of your quiet hours. The times are those of the checks that first saw it fail and then saw it work again.',
+    quietOutageBefore: 'That was over before this new problem began.',
+    quietOutageLoginBack: 'The cart or the checkout page now loads again and asks customers to log in.',
+    quietOutageDetail: 'You were not told at the time because of your quiet hours. The times come from the checks: the first one that found the fault, and the first one that no longer found it.',
     failedAt: 'Failed at',
     error: 'Error',
     likelyCause: 'Likely cause',
@@ -41,6 +41,9 @@ const STRINGS = {
     noProblems: 'All journeys are working.',
     problemFound: 'problem needs attention.',
     problemsFound: 'problems need attention.',
+    noFailure: 'No fault was found.',
+    openPoint: '1 journey was not checked in full or carries a warning: see below.',
+    openPoints: '{n} journeys were not checked in full or carry a warning: see below.',
     generated: 'Generated',
     poweredBy: 'Monitored with JourneyGuard',
     discovered: 'Observations',
@@ -70,22 +73,26 @@ const STRINGS = {
     pausedRunNow: '"Run now" still checks, and sends no alert.',
     journeySilent: 'Alerts are switched off for this journey: problems only show here.',
     justNow: 'just now',
-    untested: '«{journey}» could not be tested for a while',
+    untested: '“{journey}” could not be tested for a while',
     untestedDetail: 'Every check of this journey since then was stopped before it could finish, so a real problem here would go unnoticed. Let the monitor through, or adjust the journey, and it will be checked again.',
-    untestedLogin: '«{journey}» is only checked up to the checkout login',
-    untestedLoginDetail: 'This shop asks customers to log in before checkout and JourneyGuard never logs in, so every check stops there. Checked on every run: the website, the products and the cart. Not checked: the checkout form and the payment methods, because they are behind the login. A problem there would go unnoticed, so make a test purchase by hand from time to time. If your shop does not require a login before checkout, open the checkout page in a private window and look at it: a guest is not shown the checkout form there. This is a reminder, not an alarm.',
-    untestedPrices: '«{journey}» cannot be checked without a login',
-    untestedPricesDetail: 'This shop shows its prices only to customers who are logged in and JourneyGuard never logs in, so every check stops before the cart. Checked on every run: that the website opens. Not checked: the cart, the checkout and the payment methods. A problem there would go unnoticed, so make a test purchase by hand from time to time. If guests should be able to buy here, let the group Visitor see the prices (Customers › Groups › Visitor › "Show prices"). This is a reminder, not an alarm.',
-    loginStarted: '«{journey}»: the checkout can no longer be tested',
-    loginStartedDetail: 'The checkout page now shows a guest a login requirement in place of the checkout form. JourneyGuard never logs in, so from now on every check stops at that login. There are two possible reasons. Either you switched guest checkout off yourself: then nothing is wrong, and the website, the products and the cart are still checked on every run. Or you did not: then the checkout page may be broken, so open it in a private window and look at it now.',
+    untestedLogin: '“{journey}” is only checked up to the checkout login',
+    untestedLoginDetail: 'This shop asks customers to log in before checkout and JourneyGuard never logs in, so every check stops there. Checked on every run: the website, the products and adding to the cart. Not checked: the checkout form and the payment methods. A problem there would go unnoticed, so make a test purchase by hand from time to time. If your shop does not require a login before checkout, put a product in the cart in a private window, open the cart and the checkout, and look at them: a guest should get as far as the checkout form. This is a reminder, not an alarm.',
+    untestedPrices: '“{journey}” cannot be checked without a login',
+    untestedPricesDetail: 'This shop shows its prices only to customers who are logged in and JourneyGuard never logs in, so every check stops before the cart. Checked on every run: that the website opens. Not checked: the cart, the checkout and the payment methods. A problem there would go unnoticed, so make a test purchase by hand from time to time. If guests should be able to buy here, let the group Visitor see the prices (Shop Parameters › Customer Settings › Groups › Visitor › "Show prices"). This is a reminder, not an alarm.',
+    untestedEmpty: '“{journey}”: the lists of the shop are empty, please look now',
+    untestedEmptyDetail: 'In every list JourneyGuard opens, the shop itself says that there is no product in it, and it has done so for a while. If your products should be there, nobody can buy: an import or a stock sync has probably switched them off, or taken them out of their categories, all at once. Look at the product list in the back office and at the last import. If the shop sells in another way, for example from a page of your own, set productUrl to a product customers buy there, so that the purchase can be checked.',
+    safeModeOff: 'Safe mode is OFF: journeys may place real orders and payments.',
+    noAnswer: 'This page no longer gets new results, so what you see here is not up to date. Reload it. If it does not open, JourneyGuard cannot be reached.',
+    loginStarted: '“{journey}”: the checkout can no longer be tested',
+    loginStartedDetail: 'The cart or the checkout page now asks a guest to log in. JourneyGuard never logs in, so from now on every check stops at that login. There are two possible reasons. Either you closed that page to guests yourself, in the settings of the shop or with a plugin: then nothing is wrong, and everything before the login is still checked on every run. Or you did not: then that page may be broken, so put a product in the cart in a private window, open the cart and the checkout, and look at them now.',
     loginStartedClosesAlert: 'The problem reported earlier can no longer be confirmed as fixed, because the checks no longer get that far. No "working again" message will follow for it.',
-    loginBack: '«{journey}»: the checkout page loads again and asks customers to log in',
+    loginBack: '“{journey}”: the cart or the checkout page loads again and asks customers to log in',
     loginBackDetail: 'JourneyGuard cannot test beyond the login.',
     paymentGone: '{methods} is no longer offered at checkout',
     paymentsGone: '{methods} are no longer offered at checkout',
     paymentBack: '{methods} was missing from checkout for a while and is offered again',
     paymentNoticed: 'Noticed on {date}.',
-    paymentLastSeen: '«{method}» was offered in {runs} checks, the last time on {date}. The last {missing} checks that read the payment methods did not find it.',
+    paymentLastSeen: '“{method}” was offered in {runs} checks, the last time on {date}. The last {missing} checks that read the payment methods did not find it.',
     paymentsOffered: 'Offered now',
     paymentNew: 'new',
     paymentReadings: 'There are two possible reasons. Either you made this change yourself: then there is nothing to do. Or you did not: then look at the settings of the payment provider now. The usual causes are expired keys and a plugin update.',
@@ -112,9 +119,9 @@ const STRINGS = {
     quietOutagesDates: 'Η διαδρομή «{journey}» σταμάτησε να λειτουργεί {count} φορές από τις {from} έως τις {to}',
     duringQuietHours: ', μέσα στις ώρες ησυχίας σας',
     quietOutageOver: 'Τώρα λειτουργεί.',
-    quietOutageBefore: 'Μετά λειτούργησε ξανά, μέχρι αυτό το νέο πρόβλημα.',
-    quietOutageLoginBack: 'Τώρα η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν.',
-    quietOutageDetail: 'Δεν ειδοποιηθήκατε εκείνη την ώρα λόγω των ωρών ησυχίας σας. Οι ώρες είναι των ελέγχων που πρώτοι είδαν τη βλάβη και μετά την είδαν να έχει περάσει.',
+    quietOutageBefore: 'Αυτό είχε περάσει πριν αρχίσει το νέο πρόβλημα.',
+    quietOutageLoginBack: 'Τώρα το καλάθι ή το ταμείο φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν.',
+    quietOutageDetail: 'Δεν ειδοποιηθήκατε εκείνη την ώρα λόγω των ωρών ησυχίας σας. Οι ώρες προκύπτουν από τους ελέγχους: τον πρώτο που βρήκε τη βλάβη και τον πρώτο που δεν τη βρήκε πια.',
     failedAt: 'Αποτυχία στο βήμα',
     error: 'Σφάλμα',
     likelyCause: 'Πιθανή αιτία',
@@ -131,6 +138,9 @@ const STRINGS = {
     noProblems: 'Όλες οι διαδρομές λειτουργούν.',
     problemFound: 'πρόβλημα χρειάζεται προσοχή.',
     problemsFound: 'προβλήματα χρειάζονται προσοχή.',
+    noFailure: 'Δεν βρέθηκε βλάβη.',
+    openPoint: '1 διαδρομή δεν ελέγχθηκε πλήρως ή έχει προειδοποίηση: δείτε παρακάτω.',
+    openPoints: '{n} διαδρομές δεν ελέγχθηκαν πλήρως ή έχουν προειδοποίηση: δείτε παρακάτω.',
     generated: 'Δημιουργήθηκε',
     poweredBy: 'Παρακολούθηση με JourneyGuard',
     discovered: 'Παρατηρήσεις',
@@ -163,13 +173,17 @@ const STRINGS = {
     untested: 'Η διαδρομή «{journey}» δεν ελέγχεται εδώ και καιρό',
     untestedDetail: 'Κάθε έλεγχος αυτής της διαδρομής σταματά πριν ολοκληρωθεί, οπότε ένα πραγματικό πρόβλημα εδώ θα περνούσε απαρατήρητο. Επιτρέψτε στον έλεγχο να περάσει ή προσαρμόστε τη διαδρομή, και θα ελέγχεται ξανά κανονικά.',
     untestedLogin: 'Η διαδρομή «{journey}» ελέγχεται μόνο μέχρι τη σύνδεση στο ταμείο',
-    untestedLoginDetail: 'Το κατάστημα ζητά από τους πελάτες να συνδεθούν πριν από το ταμείο και το JourneyGuard δεν συνδέεται ποτέ, οπότε κάθε έλεγχος σταματά εκεί. Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και το καλάθι. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής, επειδή βρίσκονται πίσω από τη σύνδεση. Ένα πρόβλημα εκεί θα περνούσε απαρατήρητο, οπότε κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, ανοίξτε τη σελίδα του ταμείου σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την: ο επισκέπτης δεν βλέπει εκεί τη φόρμα του ταμείου. Αυτό είναι υπενθύμιση, όχι συναγερμός.',
+    untestedLoginDetail: 'Το κατάστημα ζητά από τους πελάτες να συνδεθούν πριν από το ταμείο και το JourneyGuard δεν συνδέεται ποτέ, οπότε κάθε έλεγχος σταματά εκεί. Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και η προσθήκη στο καλάθι. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής. Ένα πρόβλημα εκεί θα περνούσε απαρατήρητο, οπότε κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, βάλτε ένα προϊόν στο καλάθι σε παράθυρο ανώνυμης περιήγησης, ανοίξτε το καλάθι και το ταμείο και ελέγξτε τα: ο επισκέπτης πρέπει να φτάνει μέχρι τη φόρμα του ταμείου. Αυτό είναι υπενθύμιση, όχι συναγερμός.',
     untestedPrices: 'Η διαδρομή «{journey}» δεν μπορεί να ελεγχθεί χωρίς σύνδεση',
-    untestedPricesDetail: 'Το κατάστημα δείχνει τις τιμές του μόνο σε συνδεδεμένους πελάτες και το JourneyGuard δεν συνδέεται ποτέ, οπότε κάθε έλεγχος σταματά πριν από το καλάθι. Ελέγχεται σε κάθε εκτέλεση: ότι ανοίγει η ιστοσελίδα. Δεν ελέγχονται: το καλάθι, το ταμείο και οι τρόποι πληρωμής. Ένα πρόβλημα εκεί θα περνούσε απαρατήρητο, οπότε κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, επιτρέψτε στην ομάδα «Επισκέπτης» να βλέπει τις τιμές (Πελάτες › Ομάδες › Επισκέπτης › «Εμφάνιση τιμών»). Αυτό είναι υπενθύμιση, όχι συναγερμός.',
+    untestedPricesDetail: 'Το κατάστημα δείχνει τις τιμές του μόνο σε συνδεδεμένους πελάτες και το JourneyGuard δεν συνδέεται ποτέ, οπότε κάθε έλεγχος σταματά πριν από το καλάθι. Ελέγχεται σε κάθε εκτέλεση: ότι ανοίγει η ιστοσελίδα. Δεν ελέγχονται: το καλάθι, το ταμείο και οι τρόποι πληρωμής. Ένα πρόβλημα εκεί θα περνούσε απαρατήρητο, οπότε κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, επιτρέψτε στην ομάδα «Επισκέπτης» να βλέπει τις τιμές (Παράμετροι Καταστήματος › Ρυθμίσεις πελάτη › Ομάδες › Επισκέπτης, η πρώτη στη λίστα › «Εμφάνιση τιμών»). Αυτό είναι υπενθύμιση, όχι συναγερμός.',
+    untestedEmpty: 'Διαδρομή «{journey}»: οι λίστες του καταστήματος είναι άδειες, δείτε το τώρα',
+    untestedEmptyDetail: 'Σε κάθε λίστα που ανοίγει το JourneyGuard, το ίδιο το κατάστημα γράφει ότι δεν υπάρχει κανένα προϊόν, και αυτό συμβαίνει εδώ και αρκετή ώρα. Αν τα προϊόντα σας έπρεπε να είναι εκεί, κανείς δεν μπορεί να αγοράσει: πιθανότατα μια εισαγωγή ή ένας συγχρονισμός αποθέματος τα απενεργοποίησε ή τα έβγαλε από τις κατηγορίες τους όλα μαζί. Δείτε τη λίστα προϊόντων στη διαχείριση και την τελευταία εισαγωγή. Αν το κατάστημα πουλά με άλλον τρόπο, για παράδειγμα από δική σας σελίδα, ορίστε στο productUrl ένα προϊόν που αγοράζουν εκεί οι πελάτες, ώστε να ελέγχεται η αγορά.',
+    safeModeOff: 'Η ασφαλής λειτουργία είναι ΑΠΕΝΕΡΓΟΠΟΙΗΜΕΝΗ: οι διαδρομές μπορεί να κάνουν πραγματικές παραγγελίες και πληρωμές.',
+    noAnswer: 'Η σελίδα δεν παίρνει πια νέα αποτελέσματα, οπότε όσα βλέπετε εδώ δεν είναι ενημερωμένα. Φορτώστε την ξανά. Αν δεν ανοίξει, δεν υπάρχει σύνδεση με το JourneyGuard.',
     loginStarted: 'Διαδρομή «{journey}»: το ταμείο δεν μπορεί πλέον να ελεγχθεί',
-    loginStartedDetail: 'Η σελίδα του ταμείου δείχνει τώρα στον επισκέπτη απαίτηση σύνδεσης στη θέση της φόρμας του ταμείου. Το JourneyGuard δεν συνδέεται ποτέ, οπότε από εδώ και πέρα κάθε έλεγχος σταματά σε αυτή τη σύνδεση. Υπάρχουν δύο πιθανές εξηγήσεις. Είτε απενεργοποιήσατε εσείς την αγορά ως επισκέπτης: τότε δεν υπάρχει πρόβλημα, και η ιστοσελίδα, τα προϊόντα και το καλάθι συνεχίζουν να ελέγχονται σε κάθε εκτέλεση. Είτε δεν την απενεργοποιήσατε: τότε η σελίδα του ταμείου μπορεί να έχει βλάβη, οπότε ανοίξτε τη σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την τώρα.',
-    loginStartedClosesAlert: 'Το πρόβλημα για το οποίο ειδοποιηθήκατε νωρίτερα δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε, επειδή οι έλεγχοι δεν φτάνουν πια μέχρι εκεί. Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά» για αυτό.',
-    loginBack: 'Διαδρομή «{journey}»: η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν',
+    loginStartedDetail: 'Το καλάθι ή η σελίδα του ταμείου ζητά τώρα από τον επισκέπτη να συνδεθεί. Το JourneyGuard δεν συνδέεται ποτέ, οπότε από εδώ και πέρα κάθε έλεγχος σταματά σε αυτή τη σύνδεση. Υπάρχουν δύο πιθανές εξηγήσεις. Είτε κλείσατε εσείς αυτή τη σελίδα για τους επισκέπτες, από τις ρυθμίσεις του καταστήματος ή με κάποιο plugin: τότε δεν υπάρχει πρόβλημα, και όλα όσα προηγούνται της σύνδεσης συνεχίζουν να ελέγχονται σε κάθε εκτέλεση. Είτε δεν την κλείσατε: τότε αυτή η σελίδα μπορεί να έχει βλάβη, οπότε βάλτε ένα προϊόν στο καλάθι σε παράθυρο ανώνυμης περιήγησης, ανοίξτε το καλάθι και το ταμείο και ελέγξτε τα τώρα.',
+    loginStartedClosesAlert: 'Δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε το πρόβλημα για το οποίο ειδοποιηθήκατε νωρίτερα, επειδή οι έλεγχοι δεν φτάνουν πια μέχρι εκεί. Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά» για αυτό.',
+    loginBack: 'Διαδρομή «{journey}»: το καλάθι ή το ταμείο φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν',
     loginBackDetail: 'Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση.',
     paymentGone: 'Ο τρόπος πληρωμής {methods} δεν προσφέρεται πλέον στο ταμείο',
     paymentsGone: 'Οι τρόποι πληρωμής {methods} δεν προσφέρονται πλέον στο ταμείο',
@@ -202,9 +216,9 @@ const STRINGS = {
     quietOutagesDates: '«{journey}» dejó de funcionar {count} veces entre el {from} y el {to}',
     duringQuietHours: ', durante tus horas de silencio',
     quietOutageOver: 'Ahora funciona.',
-    quietOutageBefore: 'Después volvió a funcionar, hasta este nuevo problema.',
-    quietOutageLoginBack: 'Ahora la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión.',
-    quietOutageDetail: 'No se te avisó en ese momento por tus horas de silencio. Las horas son las de las comprobaciones que primero vieron el fallo y después vieron que volvía a funcionar.',
+    quietOutageBefore: 'Eso ya se había resuelto cuando empezó este nuevo problema.',
+    quietOutageLoginBack: 'Ahora el carrito o el proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión.',
+    quietOutageDetail: 'No se te avisó en ese momento por tus horas de silencio. Las horas son las de las comprobaciones: la primera que encontró el fallo y la primera que ya no lo encontró.',
     failedAt: 'Falló en',
     error: 'Error',
     likelyCause: 'Causa probable',
@@ -221,6 +235,9 @@ const STRINGS = {
     noProblems: 'Todos los recorridos funcionan.',
     problemFound: 'problema necesita atención.',
     problemsFound: 'problemas necesitan atención.',
+    noFailure: 'No se encontró ninguna avería.',
+    openPoint: '1 recorrido no se comprobó por completo o tiene una advertencia: míralo más abajo.',
+    openPoints: '{n} recorridos no se comprobaron por completo o tienen una advertencia: míralos más abajo.',
     generated: 'Generado',
     poweredBy: 'Monitorizado con JourneyGuard',
     discovered: 'Observaciones',
@@ -253,13 +270,17 @@ const STRINGS = {
     untested: '«{journey}» lleva tiempo sin poder comprobarse',
     untestedDetail: 'Desde entonces, cada comprobación de este recorrido se detiene antes de terminar, así que un problema real aquí pasaría desapercibido. Deja pasar la comprobación o ajusta el recorrido, y volverá a comprobarse con normalidad.',
     untestedLogin: '«{journey}» solo se comprueba hasta el inicio de sesión del proceso de compra',
-    untestedLoginDetail: 'Esta tienda pide a los clientes que inicien sesión antes del proceso de compra y JourneyGuard nunca inicia sesión, así que cada comprobación se detiene ahí. Se comprueban en cada ejecución: la web, los productos y el carrito. No se comprueban: el formulario del proceso de compra y los métodos de pago, porque están detrás del inicio de sesión. Un problema ahí pasaría desapercibido, así que haz una compra de prueba manualmente de vez en cuando. Si tu tienda no exige iniciar sesión antes del proceso de compra, abre la página del proceso de compra en una ventana privada y revísala: un invitado no ve ahí el formulario. Esto es un recordatorio, no una alarma.',
+    untestedLoginDetail: 'Esta tienda pide a los clientes que inicien sesión antes del proceso de compra y JourneyGuard nunca inicia sesión, así que cada comprobación se detiene ahí. Se comprueban en cada ejecución: la web, los productos y la adición al carrito. No se comprueban: el formulario del proceso de compra y los métodos de pago. Un problema ahí pasaría desapercibido, así que haz una compra de prueba manualmente de vez en cuando. Si tu tienda no exige iniciar sesión antes del proceso de compra, añade un producto al carrito en una ventana privada, abre el carrito y el proceso de compra y revísalos: un invitado debería llegar hasta el formulario. Esto es un recordatorio, no una alarma.',
     untestedPrices: '«{journey}» no se puede comprobar sin iniciar sesión',
-    untestedPricesDetail: 'Esta tienda muestra sus precios solo a los clientes con sesión iniciada y JourneyGuard nunca inicia sesión, así que cada comprobación se detiene antes del carrito. Se comprueba en cada ejecución: que la web se abre. No se comprueban: el carrito, el proceso de compra y los métodos de pago. Un problema ahí pasaría desapercibido, así que haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, permite que el grupo Visitante vea los precios (Clientes › Grupos › Visitante › «Mostrar precios»). Esto es un recordatorio, no una alarma.',
+    untestedPricesDetail: 'Esta tienda muestra sus precios solo a los clientes con sesión iniciada y JourneyGuard nunca inicia sesión, así que cada comprobación se detiene antes del carrito. Se comprueba en cada ejecución: que la web se abre. No se comprueban: el carrito, el proceso de compra y los métodos de pago. Un problema ahí pasaría desapercibido, así que haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, permite que el grupo Visitante vea los precios (Parámetros de la tienda › Configuración de Clientes › Grupos › Visitante › «Mostrar precios»). Esto es un recordatorio, no una alarma.',
+    untestedEmpty: '«{journey}»: las listas de la tienda están vacías, mírala ahora',
+    untestedEmptyDetail: 'En cada lista que abre JourneyGuard, la propia tienda dice que no hay ningún producto, y así lleva un tiempo. Si tus productos deberían estar ahí, nadie puede comprar: lo más probable es que una importación o una sincronización de existencias los haya desactivado o sacado de sus categorías todos a la vez. Revisa la lista de productos en la administración y la última importación. Si la tienda vende de otra forma, por ejemplo desde una página tuya, pon en productUrl un producto que los clientes compren ahí, para que se pueda comprobar la compra.',
+    safeModeOff: 'El modo seguro está DESACTIVADO: los recorridos pueden realizar pedidos y pagos reales.',
+    noAnswer: 'Esta página ya no recibe resultados nuevos, así que lo que ves aquí no está al día. Vuelve a cargarla. Si no se abre, no hay conexión con JourneyGuard.',
     loginStarted: '«{journey}»: el proceso de compra ya no se puede comprobar',
-    loginStartedDetail: 'La página del proceso de compra pide ahora a un invitado que inicie sesión en lugar de mostrarle el formulario. JourneyGuard nunca inicia sesión, así que a partir de ahora cada comprobación se detiene en ese inicio de sesión. Hay dos explicaciones posibles. O has desactivado tú la compra como invitado: entonces no pasa nada, y la web, los productos y el carrito se siguen comprobando en cada ejecución. O no la has desactivado: entonces puede que la página del proceso de compra esté averiada, así que ábrela en una ventana privada y revísala ahora.',
+    loginStartedDetail: 'El carrito o la página del proceso de compra pide ahora a un invitado que inicie sesión. JourneyGuard nunca inicia sesión, así que a partir de ahora cada comprobación se detiene en ese inicio de sesión. Hay dos explicaciones posibles. O has cerrado tú esa página a los invitados, en los ajustes de la tienda o con un plugin: entonces no pasa nada, y todo lo anterior al inicio de sesión se sigue comprobando en cada ejecución. O no la has cerrado: entonces puede que esa página esté averiada, así que añade un producto al carrito en una ventana privada, abre el carrito y el proceso de compra y revísalos ahora.',
     loginStartedClosesAlert: 'El problema del que se avisó antes ya no se puede confirmar como resuelto, porque las comprobaciones ya no llegan hasta ahí. No habrá un mensaje de «vuelve a funcionar» para él.',
-    loginBack: '«{journey}»: la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión',
+    loginBack: '«{journey}»: el carrito o el proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión',
     loginBackDetail: 'JourneyGuard no puede comprobar más allá del inicio de sesión.',
     paymentGone: '{methods} ya no se ofrece en el proceso de compra',
     paymentsGone: '{methods} ya no se ofrecen en el proceso de compra',
@@ -279,6 +300,9 @@ export function t(lang: Language, key: MessageKey): string {
   return STRINGS[lang][key] ?? STRINGS.en[key];
 }
 
+/** A name in the quotation marks of the language. */
+export const inQuotes = (lang: Language, name: string): string => (lang === 'en' ? `“${name}”` : `«${name}»`);
+
 const LOCALES: Record<Language, string> = { en: 'en-GB', el: 'el-GR', es: 'es-ES' };
 
 /** A date and time as people in that language write it, with the time zone: the monitor may run in another one than its reader. */
@@ -288,11 +312,6 @@ export function dateTime(iso: string, lang: Language, timeZone?: string): string
   // On its own: next to a 24-hour clock, Greek would write the whole name of the time zone in brackets.
   const zone = new Intl.DateTimeFormat(LOCALES[lang], { timeZone, timeZoneName: 'short' }).formatToParts(at).find((p) => p.type === 'timeZoneName')!.value;
   return `${time} ${zone}`;
-}
-
-/** The same without the time zone, for the dashboard and the report. */
-export function shortDateTime(iso: string, lang: Language): string {
-  return new Date(iso).toLocaleString(LOCALES[lang], { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
 }
 
 /** Only the time, for something that happened last night: "02:00". */
@@ -376,6 +395,11 @@ const ERROR_PAGES: Record<string, [string, string]> = {
   'Store unavailable': ['το κατάστημα δεν είναι διαθέσιμο', 'la tienda no está disponible'],
   'Internal server error': ['εσωτερικό σφάλμα του διακομιστή', 'error interno del servidor'],
   'PHP fatal error': ['κρίσιμο σφάλμα PHP', 'error fatal de PHP'],
+  'PHP warnings instead of the page': ['προειδοποιήσεις της PHP αντί για τη σελίδα', 'advertencias de PHP en lugar de la página'],
+  'Database query error': ['η βάση δεδομένων απέρριψε ένα ερώτημα', 'la base de datos rechazó una consulta'],
+  'Hosting account suspended': ['ο λογαριασμός φιλοξενίας είναι σε αναστολή', 'la cuenta de alojamiento está suspendida'],
+  'Domain expired': ['το domain έχει λήξει', 'el dominio ha caducado'],
+  'Default page of the web server': ['η προεπιλεγμένη σελίδα του server', 'la página predeterminada del servidor'],
 };
 const label = (name: string) => GREEK_LABELS[name] ?? `στοιχείο «${name}»`;
 const days = (d: string) => (d === '1' ? '1 ημέρα' : `${d} ημέρες`);
@@ -486,6 +510,14 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^The product asks the customer to fill in a field.*$/, 'Το προϊόν ζητά από τον πελάτη να συμπληρώσει ένα πεδίο πριν μπει στο καλάθι, και το JourneyGuard δεν μπορεί να ξέρει τι να γράψει. Ορίστε στο productUrl ένα προϊόν χωρίς τέτοιο πεδίο.'],
   [/^The shop shows its products but does not sell them to visitors.*$/, 'Το κατάστημα δείχνει τα προϊόντα του, αλλά δεν τα πουλά σε επισκέπτες (π.χ. «συνδεθείτε για να δείτε τιμές» ή λειτουργία καταλόγου), οπότε ο έλεγχος ως επισκέπτης σταματά εδώ. Το JourneyGuard δεν συνδέεται ποτέ σε λογαριασμό.'],
   [/^The product shows its price but no add-to-cart button, .*$/, 'Το προϊόν δείχνει την τιμή του αλλά όχι κουμπί «Προσθήκη στο καλάθι», και δίπλα του υπάρχει σύνδεσμος για σύνδεση στον λογαριασμό. Είτε το κατάστημα πουλά μόνο σε πελάτες με λογαριασμό, είτε λείπει το κουμπί.'],
+  [/^The checkout comes in several steps, and a script of the page did not load: (\S+) \((.*?)\)\. .*$/, 'Το ταμείο έχει πολλά βήματα και ένα script της σελίδας δεν φορτώθηκε: $1 ($2). Το JourneyGuard δεν πατά «Επόμενο», οπότε δεν μπορεί να πει αν οι πελάτες προχωρούν από το πρώτο βήμα.'],
+  [/^The checkout shows no button to place the order.*$/, 'Το ταμείο δεν δείχνει κουμπί για την ολοκλήρωση της παραγγελίας, οπότε κανείς δεν μπορεί να παραγγείλει'],
+  [/^The button that sends the order is hidden, and something else stands in its place\..*$/, 'Το κουμπί που στέλνει την παραγγελία είναι κρυμμένο και στη θέση του υπάρχει κάτι άλλο. Το JourneyGuard δεν μπορεί να πει αν είναι κουμπί κάποιου τρόπου πληρωμής, οπότε δεν ξέρει αν οι πελάτες μπορούν να παραγγείλουν.'],
+  [/^The button that sends the order is hidden by itself in a step of the checkout that is not open yet\..*$/, 'Το κουμπί που στέλνει την παραγγελία είναι κρυμμένο με δικό του κανόνα, σε βήμα του ταμείου που δεν έχει ανοίξει ακόμη. Το JourneyGuard δεν μπορεί να πει αν εμφανίζεται όταν ο πελάτης φτάσει σε εκείνο το βήμα.'],
+  [/^The shop offers no payment method while the customer has given no address.*$/, 'Το κατάστημα δεν προσφέρει τρόπο πληρωμής όσο ο πελάτης δεν έχει δώσει διεύθυνση, ούτε για μια συνηθισμένη διεύθυνση στη Λευκωσία, την Αθήνα ή τη Μαδρίτη, οπότε το JourneyGuard δεν μπορεί να πει αν οι πελάτες μπορούν να πληρώσουν.'],
+  [/^The shop offers no payment method to a customer in (\S+), the country it chose for this visit, but it does in (.+), so JourneyGuard.*$/, 'Το κατάστημα δεν προσφέρει τρόπο πληρωμής σε πελάτη στη χώρα $1, που διάλεξε το ίδιο για αυτή την επίσκεψη, αλλά προσφέρει σε άλλη διεύθυνση: $2. Το JourneyGuard δεν μπορεί να πει αν οι δικοί σας πελάτες μπορούν να πληρώσουν.'],
+  [/^JourneyGuard found no button on the cart page that leads to the checkout, and there is no page.*$/, 'Το JourneyGuard δεν βρήκε στη σελίδα του καλαθιού κουμπί που οδηγεί στο ταμείο, και δεν υπάρχει σελίδα στη συνηθισμένη διεύθυνση /checkout/, οπότε το ταμείο δεν ελέγχθηκε. Αν το κουμπί λείπει επίτηδες, ορίστε στο checkoutPath τη διεύθυνση του ταμείου.'],
+  [/^JourneyGuard found no button on the cart page that leads to the checkout\..*$/, 'Το JourneyGuard δεν βρήκε στη σελίδα του καλαθιού κουμπί που οδηγεί στο ταμείο. Το ταμείο ανοίχτηκε απευθείας από τη δική του διεύθυνση.'],
   [/^The payment methods are on the checkout page, but a visitor does not see them.*$/, 'Οι τρόποι πληρωμής υπάρχουν στη σελίδα του ταμείου, αλλά ο επισκέπτης δεν τους βλέπει, οπότε το JourneyGuard δεν μπορεί να ξέρει αν οι πελάτες μπορούν να πληρώσουν.'],
   [/^No product is in stock and purchasable: the products have no price$/, 'Κανένα προϊόν δεν είναι διαθέσιμο για αγορά: τα προϊόντα δεν έχουν τιμή'],
   [/^The checkout cannot reach the shop: .*\(HTTP (\d+)\)$/, 'Το ταμείο δεν επικοινωνεί με το κατάστημα: τα αιτήματά του στο REST API (/wp-json/) απορρίπτονται (HTTP $1)'],
@@ -507,6 +539,11 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [INBOX_UNCODED, 'Στο γραμματοκιβώτιο $2 έφτασε νέο μήνυμα που αναφέρει τη διεύθυνση επισκέπτη της δοκιμής ($1), αλλά δεν περιέχει τον δοκιμαστικό κωδικό, οπότε το JourneyGuard δεν μπορεί να ξέρει αν είναι η ειδοποίηση της φόρμας. Φροντίστε το email που στέλνει η φόρμα να περιλαμβάνει το κείμενο του μηνύματος ή το θέμα, ή βάλτε {token} σε ένα πεδίο που περιλαμβάνεται σε αυτό.'],
   [INBOX_NO_FIELD, 'Κανένα πεδίο της φόρμας δεν μεταφέρει τον δοκιμαστικό κωδικό (η φόρμα δεν έχει πεδίο μηνύματος ή θέματος, η επιλογή «fields» αντικατέστησε το κείμενό τους, ή το πεδίο είναι πολύ μικρό για τον κωδικό), οπότε το γραμματοκιβώτιο δεν ελέγχθηκε. Βάλτε {token} σε μια τιμή της επιλογής «fields».'],
   [/^HTTP (\d+) on (\S+)$/, 'HTTP $1 στη σελίδα $2'],
+  [/^The page is empty \(HTTP 200 on (\S+)\)$/, 'Η σελίδα είναι κενή (HTTP 200 στη σελίδα $1)'],
+  [/^The page opens without its content: (\S+)$/, 'Η σελίδα ανοίγει χωρίς το περιεχόμενό της: $1'],
+  [/^The homepage opens in place of (\S+)$/, 'Στη θέση της σελίδας $1 ανοίγει η αρχική σελίδα'],
+  [/^The shop's own address (\S+) does not open \((.*)\), and all its links and buttons lead there\. JourneyGuard was given (\S+)$/, 'Η διεύθυνση $1 που χρησιμοποιεί το κατάστημα δεν ανοίγει ($2), και εκεί οδηγούν όλοι οι σύνδεσμοι και τα κουμπιά του. Στο JourneyGuard δόθηκε η $3'],
+  [/^The page shows nothing but "(.*)" \(HTTP 200 on (\S+)\)$/, 'Η σελίδα δείχνει μόνο «$1» (HTTP 200 στη σελίδα $2)'],
   [/^Page did not load within (.+?): (\S+)$/, 'Η σελίδα δεν φόρτωσε μέσα σε $1: $2'],
   [/^Could not open (\S+): (.*)$/, 'Δεν ήταν δυνατό να ανοίξει η σελίδα $1: $2'],
   [/^Element not visible after (.+?): (.+)$/, 'Το στοιχείο δεν εμφανίστηκε μέσα σε $1: $2'],
@@ -530,7 +567,9 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^No product is (?:in stock and purchasable|available for sale).*$/, 'Κανένα προϊόν δεν είναι διαθέσιμο για αγορά'],
   [/^No products found on (\S+)$/, 'Δεν βρέθηκαν προϊόντα στη σελίδα $1'],
   [/^The store has no published products$/, 'Το κατάστημα δεν έχει δημοσιευμένα προϊόντα'],
+  [/^The page (\S+) is password-protected in WordPress.*$/, 'Η σελίδα $1 είναι προστατευμένη με κωδικό στο WordPress, οπότε οι πελάτες δεν μπορούν να προχωρήσουν'],
   [/^The store is password-protected.*$/, 'Το κατάστημα προστατεύεται με κωδικό, οπότε οι πελάτες δεν μπορούν να το δουν'],
+  [/^Could not list products \(\/products\.json did not answer\)$/, 'Δεν ήταν δυνατή η λίστα προϊόντων (το /products.json δεν απάντησε)'],
   [/^Could not list products \(\/products\.json returned HTTP (\d+)\)$/, 'Δεν ήταν δυνατή η λίστα προϊόντων (το /products.json απάντησε HTTP $1)'],
   [/^Shopify showed a bot challenge on checkout.*$/, 'Το Shopify εμφάνισε έλεγχο κατά των ρομπότ στο ταμείο, οπότε ο έλεγχος δεν μπόρεσε να συνεχίσει'],
   [/^Expected the checkout, but landed on (\S+)$/, 'Αναμενόταν το ταμείο, αλλά άνοιξε η σελίδα $1'],
@@ -570,6 +609,8 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^The product was added, but the cart page is empty.*$/, 'Το προϊόν προστέθηκε, αλλά η σελίδα του καλαθιού είναι άδεια: το καλάθι χάθηκε (συνήθως λόγω caching στη σελίδα του καλαθιού ή προβλήματος με τα cookies)'],
   [/^The cart is below the minimum order amount.*$/, 'Το καλάθι είναι κάτω από το ελάχιστο ποσό παραγγελίας του καταστήματος, οπότε το ταμείο δεν ανοίγει με αυτό το προϊόν. Ορίστε στο productUrl ένα ακριβότερο προϊόν.'],
   [/^The checkout page opens without the checkout form.*$/, 'Η σελίδα του ταμείου ανοίγει χωρίς τη φόρμα του ταμείου, οπότε κανείς δεν μπορεί να παραγγείλει'],
+  [/^No list of this shop shows a product.*$/, 'Καμία λίστα του καταστήματος δεν δείχνει προϊόν, οπότε η αγορά δεν ελέγχθηκε. Αν τα προϊόντα σας εξαφανίστηκαν, δείτε το κατάστημα τώρα. Αν πουλά με άλλον τρόπο, ορίστε στο productUrl ένα προϊόν που αγοράζουν οι πελάτες από εδώ.'],
+  [/^The checkout form has no button to go on.*$/, 'Η φόρμα του ταμείου δεν έχει κουμπί συνέχειας που να γνωρίζει το JourneyGuard (ίσως το θέμα εμφάνισης έχει δικό του), οπότε το ταμείο δεν ελέγχθηκε. Αναφέρετέ το, ώστε να αναγνωρίζεται.'],
   [/^The checkout page has a form JourneyGuard does not know.*$/, 'Η σελίδα του ταμείου έχει φόρμα που το JourneyGuard δεν γνωρίζει (πιθανότατα από πρόσθετο ταμείου), οπότε δεν ελέγχθηκε. Αναφέρετέ το, ώστε να αναγνωρίζεται.'],
   [/^The checkout sends customers back to the cart(?:: \"(.*)\")?$/, (_m, said) => `Το ταμείο στέλνει τους πελάτες πίσω στο καλάθι${said ? `: «${said}»` : ''}`],
   [/^The checkout did not accept the test guest: \"(.*)\"\. .*$/, 'Το ταμείο δεν δέχτηκε τον δοκιμαστικό πελάτη: «$1». Αλλάξτε τα στοιχεία του με την επιλογή «guest».'],
@@ -608,6 +649,14 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^The product asks the customer to fill in a field.*$/, 'El producto pide al cliente que rellene un campo antes de añadirlo al carrito, y JourneyGuard no puede saber qué escribir. Indica en productUrl un producto sin ese campo.'],
   [/^The shop shows its products but does not sell them to visitors.*$/, 'La tienda muestra sus productos, pero no los vende a visitantes (por ejemplo, «inicia sesión para ver los precios» o modo catálogo), así que la comprobación como invitado se detiene aquí. JourneyGuard nunca inicia sesión.'],
   [/^The product shows its price but no add-to-cart button, .*$/, 'El producto muestra su precio pero no el botón de añadir al carrito, y junto a él hay un enlace para iniciar sesión. O la tienda solo vende a clientes con cuenta, o falta el botón.'],
+  [/^The checkout comes in several steps, and a script of the page did not load: (\S+) \((.*?)\)\. .*$/, 'El proceso de compra tiene varios pasos y no se cargó un script de la página: $1 ($2). JourneyGuard no pulsa «siguiente», así que no puede saber si los clientes pasan del primer paso.'],
+  [/^The checkout shows no button to place the order.*$/, 'El proceso de compra no muestra ningún botón para realizar el pedido, así que nadie puede comprar'],
+  [/^The button that sends the order is hidden, and something else stands in its place\..*$/, 'El botón que envía el pedido está oculto y en su lugar hay otra cosa. JourneyGuard no puede saber si es un botón de un método de pago, así que no sabe si los clientes pueden hacer pedidos.'],
+  [/^The button that sends the order is hidden by itself in a step of the checkout that is not open yet\..*$/, 'El botón que envía el pedido está oculto por sí mismo en un paso del proceso de compra que aún no está abierto. JourneyGuard no puede saber si aparece cuando el cliente llega a ese paso.'],
+  [/^The shop offers no payment method while the customer has given no address.*$/, 'La tienda no ofrece ningún método de pago mientras el cliente no haya dado una dirección, ni para una dirección normal de Nicosia, Atenas o Madrid, así que JourneyGuard no puede saber si los clientes pueden pagar.'],
+  [/^The shop offers no payment method to a customer in (\S+), the country it chose for this visit, but it does in (.+), so JourneyGuard.*$/, 'La tienda no ofrece ningún método de pago a un cliente de $1, el país que ella misma eligió para esta visita, pero sí en otra dirección: $2. JourneyGuard no puede saber si tus clientes pueden pagar.'],
+  [/^JourneyGuard found no button on the cart page that leads to the checkout, and there is no page.*$/, 'JourneyGuard no encontró en la página del carrito ningún botón que lleve a finalizar la compra y no hay ninguna página en la dirección habitual /checkout/, así que el proceso de compra no se comprobó. Si el botón falta a propósito, indica en checkoutPath la dirección del proceso de compra.'],
+  [/^JourneyGuard found no button on the cart page that leads to the checkout\..*$/, 'JourneyGuard no encontró en la página del carrito ningún botón que lleve a finalizar la compra. El proceso de compra se abrió directamente en su propia dirección.'],
   [/^The payment methods are on the checkout page, but a visitor does not see them.*$/, 'Los métodos de pago están en la página de pago, pero un visitante no los ve, así que JourneyGuard no puede saber si los clientes pueden pagar.'],
   [/^No product is in stock and purchasable: the products have no price$/, 'No hay ningún producto disponible para comprar: los productos no tienen precio'],
   [/^The checkout cannot reach the shop: .*\(HTTP (\d+)\)$/, 'El proceso de compra no puede comunicarse con la tienda: sus solicitudes a la API REST (/wp-json/) son rechazadas (HTTP $1)'],
@@ -629,6 +678,11 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [INBOX_UNCODED, 'Al buzón $2 llegó un mensaje nuevo que menciona la dirección de visitante de la prueba ($1), pero no contiene el código de prueba, así que JourneyGuard no puede saber si es la notificación del formulario. Haz que el correo que envía el formulario incluya el texto del mensaje o el asunto, o pon {token} en un campo que sí incluya.'],
   [INBOX_NO_FIELD, 'Ningún campo del formulario lleva el código de prueba (el formulario no tiene campo de mensaje ni de asunto, la opción «fields» sustituyó su texto, o el campo es demasiado corto para el código), así que no se comprobó el buzón. Pon {token} en un valor de la opción «fields».'],
   [/^HTTP (\d+) on (\S+)$/, 'HTTP $1 en la página $2'],
+  [/^The page is empty \(HTTP 200 on (\S+)\)$/, 'La página está vacía (HTTP 200 en la página $1)'],
+  [/^The page opens without its content: (\S+)$/, 'La página se abre sin su contenido: $1'],
+  [/^The homepage opens in place of (\S+)$/, 'En lugar de $1 se abre la página de inicio'],
+  [/^The shop's own address (\S+) does not open \((.*)\), and all its links and buttons lead there\. JourneyGuard was given (\S+)$/, 'La dirección propia de la tienda $1 no se abre ($2), y todos sus enlaces y botones llevan allí. A JourneyGuard se le dio $3'],
+  [/^The page shows nothing but "(.*)" \(HTTP 200 on (\S+)\)$/, 'La página solo muestra «$1» (HTTP 200 en la página $2)'],
   [/^Page did not load within (.+?): (\S+)$/, 'La página no cargó en $1: $2'],
   [/^Could not open (\S+): (.*)$/, 'No se pudo abrir la página $1: $2'],
   [/^Element not visible after (.+?): (.+)$/, 'El elemento no apareció en $1: $2'],
@@ -652,6 +706,7 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^No product is (?:in stock and purchasable|available for sale).*$/, 'No hay ningún producto disponible para comprar'],
   [/^No products found on (\S+)$/, 'No se encontraron productos en $1'],
   [/^The store has no published products$/, 'La tienda no tiene productos publicados'],
+  [/^The page (\S+) is password-protected in WordPress.*$/, 'La página $1 está protegida con contraseña en WordPress, así que los clientes no pueden continuar'],
   [/^The store is password-protected.*$/, 'La tienda está protegida con contraseña, así que los clientes no pueden verla'],
   [/^Shopify showed a bot challenge on checkout.*$/, 'Shopify mostró una comprobación contra robots en el pago, así que la comprobación no pudo continuar'],
   [/^Expected the checkout, but landed on (\S+)$/, 'Se esperaba el proceso de compra, pero se abrió $1'],
@@ -673,6 +728,7 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^The cart total is zero.*$/, 'El total del carrito es cero, así que el proceso de compra no solicita el pago. Indica productUrl con un producto que tenga precio para comprobar los métodos de pago.'],
   [/^This product loads its options on demand.*$/, 'El producto carga sus opciones dinámicamente, así que no se puede saber qué combinación está disponible. Indica productUrl con un producto sencillo.'],
   [/^The shop requires customers to log in before checkout.*$/, 'La tienda exige a los clientes iniciar sesión antes del proceso de compra, así que la comprobación como invitado se detiene aquí. El formulario del proceso de compra y los métodos de pago no se comprobaron: JourneyGuard nunca inicia sesión.'],
+  [/^Could not list products \(\/products\.json did not answer\)$/, 'No se pudo obtener la lista de productos (/products.json no respondió)'],
   [/^Could not list products \(\/products\.json returned HTTP (\d+)\)$/, 'No se pudo obtener la lista de productos (/products.json respondió HTTP $1)'],
   [/^Payment section not detected.*$/, 'No se detectó la sección de pago; compruébala manualmente'],
   [/^No product can be added to the cart directly.*$/, 'Ningún producto se puede añadir directamente al carrito (solo productos externos o agrupados). Indica productUrl con un producto que se compre aquí.'],
@@ -692,6 +748,8 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^The product was added, but the cart page is empty.*$/, 'El producto se añadió, pero la página del carrito está vacía: se perdió el carrito (normalmente por la caché de la página del carrito o por las cookies)'],
   [/^The cart is below the minimum order amount.*$/, 'El carrito no llega al importe mínimo de pedido de esta tienda, así que el proceso de compra no se abre con este producto. Indica en productUrl un producto más caro.'],
   [/^The checkout page opens without the checkout form.*$/, 'La página del proceso de compra se abre sin su formulario, así que nadie puede hacer un pedido'],
+  [/^No list of this shop shows a product.*$/, 'Ninguna lista de esta tienda muestra un producto, así que la compra no se comprobó. Si tus productos han desaparecido, mira la tienda ahora. Si vende de otra forma, pon en productUrl un producto que los clientes compren aquí.'],
+  [/^The checkout form has no button to go on.*$/, 'El formulario del proceso de compra no tiene un botón para continuar que JourneyGuard conozca (puede que el tema use el suyo), así que no se comprobó. Avísanos para que podamos reconocerlo.'],
   [/^The checkout page has a form JourneyGuard does not know.*$/, 'La página del proceso de compra tiene un formulario que JourneyGuard no conoce (probablemente de un módulo), así que no se comprobó. Infórmanos para que se pueda reconocer.'],
   [/^The checkout sends customers back to the cart(?:: \"(.*)\")?$/, (_m, said) => `El proceso de compra devuelve a los clientes al carrito${said ? `: «${said}»` : ''}`],
   [/^The checkout did not accept the test guest: \"(.*)\"\. .*$/, 'El proceso de compra no aceptó al invitado de prueba: «$1». Cambia sus datos con la opción «guest».'],
@@ -721,10 +779,15 @@ export function localizeError(text: string, lang: Language): string {
   return parts.length > 1 ? parts.map((p) => translated(p, lang) ?? p).join('; ') : text;
 }
 
+/** The places JourneyGuard asks a delivery for, as their neighbours call them. */
+const PLACES: Record<string, [string, string]> = { Nicosia: ['Λευκωσία', 'Nicosia'], Athens: ['Αθήνα', 'Atenas'], Madrid: ['Μαδρίτη', 'Madrid'] };
+
 /** The Greek or Spanish text of one message, undefined when nobody translated it. */
 function translated(text: string, lang: Language): string | undefined {
   for (const [pattern, translation] of lang === 'el' ? GREEK_ERRORS : SPANISH_ERRORS) {
-    if (pattern.test(text)) return typeof translation === 'string' ? text.replace(pattern, translation) : text.replace(pattern, translation as (...a: string[]) => string);
+    if (!pattern.test(text)) continue;
+    const said = typeof translation === 'string' ? text.replace(pattern, translation) : text.replace(pattern, translation as (...a: string[]) => string);
+    return said.replace(/\b(?:Nicosia|Athens|Madrid)(?=(?: \d+)? \([A-Z]{2}\))/g, (name) => PLACES[name]![lang === 'el' ? 0 : 1]);
   }
   return undefined;
 }

@@ -7,7 +7,7 @@ import { diagnose } from '../src/diagnose.js';
 import { normalizeConfig } from '../src/config.js';
 import { PRESETS } from '../src/presets/index.js';
 import { combinations, rankProducts, isVirtual, readAddAnswer, readProductPage, withParams, type ListedProduct } from '../src/presets/prestashop.js';
-import { spreadPages } from '../src/presets/common.js';
+import { Opened, pageError, spreadFirst, spreadPages } from '../src/presets/common.js';
 import { postcodeFor } from '../src/presets/prestashop-payment.js';
 import { isDangerousTarget, orderRequestReason, type ClickTarget } from '../src/safety.js';
 import type { RunResult } from '../src/types.js';
@@ -39,13 +39,15 @@ test('safe mode: requests that place an order in PrestaShop are blocked', () => 
   assert.equal(orderRequestReason('POST', `${shop}/module/ps_wirepayment/validation`), 'PrestaShop payment');
   assert.equal(orderRequestReason('POST', `${shop}/index.php?fc=module&module=ps_checkout&controller=validate`), 'PrestaShop payment');
   // PrestaShop places the order for a GET as well.
-  for (const path of ['/module/ps_wirepayment/validation', '/el/module/ps_cashondelivery/validation?x=1', '/index.php?fc=module&module=ps_cashondelivery&controller=validation', '/module/ps_checkout/validate']) {
+  for (const path of ['/module/ps_wirepayment/validation', '/el/module/ps_cashondelivery/validation?x=1', '/index.php?fc=module&module=ps_cashondelivery&controller=validation', '/module/ps_checkout/validate', '/index.php?fc=module&module=ps_checkout&id_lang=1&controller=validate&x=1']) {
     assert.equal(orderRequestReason('GET', shop + path), 'PrestaShop payment', path);
   }
   assert.equal(orderRequestReason('GET', `${shop}/module/ps_onepagecheckout/opcsubmit`), 'PrestaShop checkout');
   // A page that only names that address is not an order.
   assert.equal(orderRequestReason('GET', `${shop}/login?back=${encodeURIComponent(`${shop}/module/ps_wirepayment/validation`)}`), undefined);
   assert.equal(orderRequestReason('GET', `${shop}/order`), undefined);
+  assert.equal(orderRequestReason('GET', `${shop}/index.php?fc=module&module=ps_checkout&controller=validated`), undefined);
+  assert.equal(orderRequestReason('GET', `${shop}/index.php?fc=module&module=ps_checkout&x=1#&controller=validate`), undefined);
   assert.equal(orderRequestReason('POST', `${shop}/cart`, 'id_product=6&add=1&action=update'), undefined);
   assert.equal(orderRequestReason('POST', `${shop}/order`, 'confirmDeliveryOption=1'), undefined);
 });
@@ -157,6 +159,11 @@ test('validate says which payment options do nothing the way they are written', 
   for (const slip of [{ fillCheckout: false }, { fillCheckout: true, payment: false }, { productURL: '/x' }]) {
     assert.deepEqual(warnings('prestashop', { ...slip, ...waiting }).map((w) => w.replace(/ .*/, '')), ['expectPayments:', 'guest:', `${Object.keys(slip)[0]}:`]);
   }
+  // Said, because the owner may believe that an account is part of the check.
+  assert.deepEqual(warnings('opencart', { fillCheckout: true, guest: { account: '1', password: 'x', confirm: 'x', 'custom_field[account][1]': 'Receipt', city: 'Αθήνα' } }), [
+    'guest: account, password, confirm would create an account, and JourneyGuard never does that, so it is ignored',
+  ]);
+  assert.match(warnings('prestashop', { createGuest: true, guest: { password: 'x' } })[0]!, /guest: password would create an account/);
   assert.match(warnings('opencart', { fillCheckout: true, payment: false, expectPayments: ['Viva'] })[0]!, /has no effect while payment is false/);
   assert.deepEqual(warnings('prestashop', { fillCheckout: true }), ['fillCheckout: ignored, there is no such setting here (did you mean "createGuest"?)']);
   // A slip is named once, by the list of unknown settings.
@@ -176,4 +183,35 @@ test('the examples load without a warning, also with their optional parts switch
   assert.deepEqual([presta!.warnings, opencart!.warnings], [[], []]);
   assert.deepEqual(presta!.sites[0]!.journeys.map((j) => [j.preset, j.options?.createGuest]), [['website', undefined], ['prestashop', undefined], ['prestashop', true]]);
   assert.equal(opencart!.sites[0]!.journeys[1]!.options!.fillCheckout, true);
+});
+
+test('a page that does not open is told from one that keeps the monitor out', () => {
+  const url = 'https://s.example/1-mug.html';
+  for (const status of [404, 410, 500, 503]) assert.equal(pageError(status, url, ''), `HTTP ${status} on ${url}`);
+  for (const status of [401, 403, 429]) assert.equal(pageError(status, url, ''), undefined);
+  assert.equal(pageError(200, url, m.page({ id: 'product', title: 'Mug' }, '<h1>Mug</h1><p>How we fixed a fatal error</p>')), undefined);
+  assert.equal(pageError(200, url, '<!doctype html><html><head><title>Mug</title></head><body><br />\n<b>Fatal error</b>:  Uncaught Error in /var/www/x.php:12'), 'Page shows an error: PHP fatal error');
+  assert.equal(pageError(200, url, '<html><head><title>500 - INTERNAL ERROR</title></head><body><h5>Internal Server Error!</h5></body></html>'), 'Page shows an error: Internal server error');
+});
+
+test('"every page is broken" takes five of them, or all there are, and not one that opens or keeps the monitor out', () => {
+  const opened = (...statuses: number[]) => {
+    const pages = new Opened();
+    statuses.forEach((status, i) => pages.note(`/${i}`, status, pageError(status, `/${i}`, '<!doctype html><title>Mug</title><body>Mug')));
+    return pages;
+  };
+  assert.equal(opened().allBroken(0), false);
+  assert.equal(opened(404, 404).allBroken(2), true);
+  assert.equal(opened(404, 404).allBroken(3), false);
+  assert.equal(opened(500, 500, 500, 500, 500).allBroken(300), true);
+  assert.equal(opened(500, 500, 500, 500, 500, 200).allBroken(300), false);
+  assert.equal(opened(500, 500, 500, 500, 500, 403).allBroken(300), false);
+  // An empty answer and one bare sentence are no pages. A firewall's are left alone.
+  assert.equal(pageError(200, '/a', '\n'), 'The page is empty (HTTP 200 on /a)');
+  assert.equal(pageError(200, '/a', '<html><body></body></html>'), 'The page is empty (HTTP 200 on /a)');
+  assert.equal(pageError(200, '/a', 'Site error: no <b>loader</b>.'), 'The page shows nothing but "Site error: no loader." (HTTP 200 on /a)');
+  for (const text of ['Access denied', 'Your request was blocked.', '<script>challenge()</script>', '<html><body><p>Mug</p></body></html>']) assert.equal(pageError(200, '/a', text), undefined, text);
+  // After one that is broken, the next ones come from all over the list, and none is lost.
+  assert.deepEqual(spreadFirst([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), [1, 4, 7, 10, 2, 3, 5, 6, 8, 9]);
+  assert.deepEqual(spreadFirst([1, 2]), [1, 2]);
 });

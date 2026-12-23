@@ -239,8 +239,9 @@ export class Engine {
       if (this.monitorAlerted) {
         // Held by quiet hours: the first check that works after them says it.
         if (this.monitorIsQuiet('monitor-recovered')) return;
+        // Refused by every channel: due again after the next check, like every message.
+        if (!(await this.sendMonitorAlert(run, 'recovery'))) return;
         this.monitorAlerted = false;
-        await this.sendMonitorAlert(run, 'recovery');
       }
       this.monitorHeldUntil = undefined;
       return;
@@ -287,7 +288,7 @@ export class Engine {
     const state = await this.store.readState();
     const key = stateKey(site.id, journey.id);
     const prev = inLanguage(state[key], this.config.settings.language);
-    const again = brokeAgain(prev, run, site.quietHours);
+    const again = brokeAgain(prev, run);
     const kind = again && run.status === 'failed' ? 'failure' : transition(prev, run);
     const notice = loginNotice(prev, run);
     const mark = loginStage(prev, run);
@@ -301,12 +302,13 @@ export class Engine {
       // Start of the current outage; kept until it is resolved so downtime is measured correctly.
       failingSince: run.status === 'failed' ? (prev?.failingSince ?? run.startedAt) : prev?.failingSince,
       // The furthest stage that failed during the outage: the one a later run must see working.
-      failedStage: outageStage(prev, run),
+      failedStage: outageStage(again && !prev?.brokeAgain ? undefined : prev, run),
       alertedAt: prev?.alertedAt,
       remindedAt: prev?.remindedAt,
       toldStages: prev?.toldStages,
       recoveredAt: run.status === 'failed' ? undefined : (prev?.recoveredAt ?? (kind === 'recovery' ? run.startedAt : undefined)),
       brokeAgain: again,
+      outages: again && !prev?.brokeAgain ? (prev?.outages ?? 1) + 1 : prev?.outages,
       quietOutage: prev?.quietOutage,
       untestedSince: run.inconclusive ? (prev?.untestedSince ?? run.startedAt) : undefined,
       // A run that reaches the checkout login ends a stretch of runs stopped before it (a firewall, a
@@ -329,6 +331,12 @@ export class Engine {
     const { timezone } = site;
     const runDir = this.store.artifactDir(site, journey, run.id);
     const held: HeldMessages = { ...prev?.held };
+    // R13: the alert about the new outage and the "working again" it replaces are one piece of news. The time that
+    // one of them has waited counts for the other, or a journey that breaks and recovers every night tells nothing.
+    if (again || prev?.brokeAgain) {
+      held.failure ??= held.recovery;
+      held.recovery ??= held.failure;
+    }
     const due = new Set<HeldKind>();
     /**
      * Words the message for every channel and sends it. True when at least one channel accepted it;
@@ -359,13 +367,13 @@ export class Engine {
     if (kind) {
       const outage = again ? { ...prev!, failingSince: again.since } : prev;
       // The failure alert also names the outages of the night that are over: no other message will.
-      const over = again ? { from: prev!.failingSince ?? prev!.since, to: again.repairedAt, count: 1 } : prev?.quietOutage;
+      const over = again ? { from: prev!.failingSince ?? prev!.since, to: again.repairedAt, count: next.outages! - 1 } : prev?.quietOutage;
       if (await send((lang) => messageFor(run, kind, lang, settings, runDir, outage, site, kind === 'failure' ? over : undefined))) {
         next.alerted = kind;
         if (kind === 'recovery') Object.assign(next, NO_OUTAGE);
         else {
-          Object.assign(next, { alertedAt: run.startedAt, remindedAt: undefined, toldStages: toldStages(undefined, run), quietOutage: undefined, brokeAgain: undefined });
-          // From here on the open alert is about the new outage. The stage to see fixed stays the furthest of both.
+          Object.assign(next, { alertedAt: run.startedAt, remindedAt: undefined, toldStages: toldStages(undefined, run), quietOutage: undefined, brokeAgain: undefined, outages: undefined });
+          // From here on the open alert is about the new outage.
           if (again) next.failingSince = again.since;
         }
       }
@@ -386,8 +394,8 @@ export class Engine {
       }
     }
     // R11: outages that came and went in quiet hours, told by the first run after them that sees the
-    // journey working. Nothing was open, so nothing is closed.
-    if (next.quietOutage) {
+    // journey working. Nothing was open, so nothing is closed. Not while a later outage goes on.
+    if (next.quietOutage && !next.failingSince) {
       const past = { ...prev!, failedStage: next.quietOutage.stage };
       const outage = next.quietOutage;
       if (seenFixed(past, run) && (await send((lang) => messageFor(run, 'recovery', lang, settings, runDir, past, site, outage)))) next.quietOutage = undefined;
@@ -403,8 +411,10 @@ export class Engine {
         // The day until the reminder counts from the notice, whatever kept the journey "not tested" before it.
         next.untestedSince = run.startedAt;
         if (notice === 'closes') next.alerted = undefined;
+        // A later outage of the night was not seen fixed: what R11 says of the one before it is then the login, not "it works now".
+        if (next.quietOutage && next.failingSince) next.quietOutage = { ...next.quietOutage, stage: undefined };
         // The notice asks the owner to look at the checkout: a failure that quiet hours held is not told on top of it.
-        if (notice === 'closes' || held.failure) Object.assign(next, NO_OUTAGE);
+        if (notice === 'closes' || (held.failure && next.alerted !== 'failure')) Object.assign(next, NO_OUTAGE);
       }
     }
     // R8: "not tested" never alerts on its own, but forever "not tested" means nobody is watching: say
@@ -439,8 +449,10 @@ export class Engine {
       const untold = new Set([...due, ...waiting, ...stillWaiting(prev?.checkAfterPause ?? [], due, run, next)]);
       if (untold.size) next.checkAfterPause = [...untold];
     }
-    state[key] = next;
-    await this.store.writeState(state).catch((e: Error) => {
+    // Read again: sending takes a while, and a check started by hand may have recorded another journey meanwhile.
+    // A file that cannot be read comes back empty: then what was read before is the better copy.
+    const latest = await this.store.readState();
+    await this.store.writeState({ ...(Object.keys(latest).length ? latest : state), [key]: next }).catch((e: Error) => {
       this.events.onError?.(`Could not save the alert state: ${e.message}`);
     });
   }

@@ -46,7 +46,9 @@ secret for this site, then match the rule on that.
 
    Do not commit the value. The header is sent only to this site (and its
    `www.` variant), never to other sites in the file or to third-party
-   resources loaded by the page.
+   resources loaded by the page. One exception: when an address of the site
+   redirects to another domain, the browser takes the header along. So make a
+   secret only for this purpose, and never reuse a password or another key.
 2. In the Cloudflare dashboard, open **Security rules**, choose **Create
    rule** > **Custom rules**, and create an expression like this (use your
    actual secret):

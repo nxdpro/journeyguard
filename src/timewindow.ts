@@ -1,5 +1,5 @@
 import type { MaintenanceWindow, QuietHours } from './types.js';
-import { asText } from './util.js';
+import { quoted, repeated } from './util.js';
 
 const DAY_MS = 86_400_000;
 
@@ -124,7 +124,7 @@ export function hoursText(minutes: number): string {
 const CLOCK = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 export function parseClock(value: unknown): number {
   const m = typeof value === 'string' ? CLOCK.exec(value.trim()) : null;
-  if (!m) throw new Error(`"${asText(value)}" is not a time of day; write it as HH:MM on a 24-hour clock, e.g. 23:00 or 08:30`);
+  if (!m) throw new Error(`${quoted(value)} is not a time of day; write it as HH:MM on a 24-hour clock, e.g. 23:00 or 08:30`);
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
@@ -141,13 +141,13 @@ export function parseQuietHours(value: unknown): QuietHours | null | undefined {
   let range: { from?: unknown; to?: unknown; failures?: unknown };
   if (typeof value === 'string') {
     const m = /^\s*(\S+?)\s*(?:-|–|to)\s*(\S+)\s*$/i.exec(value);
-    if (!m) throw new Error(`"${value}" is not a time range; write it as 23:00-08:00 (from-to, 24-hour clock), or off`);
+    if (!m) throw new Error(`${quoted(value)} is not a time range; write it as 23:00-08:00 (from-to, 24-hour clock), or off`);
     range = { from: m[1], to: m[2] };
   } else if (typeof value === 'object' && !Array.isArray(value)) range = value as typeof range;
   else throw new Error('write it as 23:00-08:00, or off');
 
   const unknown = Object.keys(range).filter((k) => !['from', 'to', 'failures'].includes(k));
-  if (unknown.length) throw new Error(`unknown setting "${unknown[0]}" (known: from, to, failures)`);
+  if (unknown.length) throw new Error(`unknown setting${repeated(unknown[0]) ? ` "${unknown[0]}"` : ''} (known: from, to, failures)`);
   if (isUnset(range.from) || isUnset(range.to)) throw new Error('give both "from" and "to", e.g. { from: "23:00", to: "08:00" }');
   const from = parseClock(range.from);
   const to = parseClock(range.to);
@@ -168,7 +168,7 @@ export function parseRemindEvery(value: unknown): number | undefined {
   if (isUnset(value)) return undefined;
   if (isOff(value) || value === 0 || value === '0') return 0;
   const m = typeof value === 'string' ? /^(\d+(?:\.\d+)?)\s*(m|h|d)$/i.exec(value.trim()) : null;
-  if (!m) throw new Error(`"${asText(value)}" is not understood; write how often to repeat the alert while a journey stays broken, e.g. 24h or 2d, or off`);
+  if (!m) throw new Error(`${quoted(value)} is not understood; write how often to repeat the alert while a journey stays broken, e.g. 24h or 2d, or off`);
   const ms = Math.round(Number(m[1]) * UNIT_MS[m[2]!.toLowerCase()]!);
   if (ms < UNIT_MS.h!) throw new Error('reminders more often than once an hour would be noise; use 1h or more, or off');
   return ms;
@@ -184,7 +184,7 @@ function parseDays(value: unknown): number[] {
     if (['day', 'daily'].includes(name)) DAYS.forEach((_, i) => days.add(i));
     else {
       const i = DAYS.findIndex((d) => d === name || d.slice(0, 3) === name);
-      if (i < 0) throw new Error(`"${asText(day)}" is not a day; use monday, tuesday, wednesday, thursday, friday, saturday or sunday (or a list of them), or day for every day`);
+      if (i < 0) throw new Error(`${quoted(day)} is not a day; use monday, tuesday, wednesday, thursday, friday, saturday or sunday (or a list of them), or day for every day`);
       days.add(i);
     }
   }
@@ -199,7 +199,7 @@ function parseStamp(value: unknown): string {
   // A date that does not exist, such as February 30, either cannot be read or comes back as another one.
   const ms = asUtc(stamp);
   if (!stamp || Number.isNaN(ms) || wallStamp(ms, 'UTC') !== stamp) {
-    throw new Error(`"${asText(value)}" is not a date and time; write it as YYYY-MM-DD HH:MM, e.g. 2027-01-20 22:00`);
+    throw new Error(`${quoted(value)} is not a date and time; write it as YYYY-MM-DD HH:MM, e.g. 2027-01-20 22:00`);
   }
   return stamp;
 }
@@ -213,7 +213,7 @@ export function parseWindow(value: unknown): MaintenanceWindow {
   }
   const w = value as Record<string, unknown>;
   const unknown = Object.keys(w).filter((k) => !['every', 'from', 'to', 'name'].includes(k));
-  if (unknown.length) throw new Error(`unknown setting "${unknown[0]}" (known: every, from, to, name)`);
+  if (unknown.length) throw new Error(`unknown setting${repeated(unknown[0]) ? ` "${unknown[0]}"` : ''} (known: every, from, to, name)`);
   if (isUnset(w.from) || isUnset(w.to)) throw new Error('give both "from" and "to"');
   const name = isUnset(w.name) ? undefined : String(w.name).trim() || undefined;
   if ('every' in w) {

@@ -45,6 +45,21 @@ export const BREAK_MODES = [
   'steps-review-crash',
   'payment-hidden',
   'payment-greek',
+  'email-hidden',
+  'blocks-email-hidden',
+  'blocks-payment-hidden',
+  'steps-email-hidden',
+  'payment-list-hidden',
+  'order-button-hidden',
+  'no-location-no-payment',
+  'steps-script-gone',
+  'no-checkout-button',
+  'blocks-no-checkout-button',
+  'login-redirect-broken',
+  'no-way-to-checkout',
+  'password-checkout',
+  'password-cart',
+  'steps-order-transparent',
   // Not outages, but situations that must not raise false alarms:
   'redirect-to-cart',
   'contact-spam',
@@ -89,6 +104,39 @@ export const BREAK_MODES = [
   'points-line',
   'delivery-cyprus-only',
   'delivery-none-abroad',
+  'own-pay-button',
+  'own-pay-button-only',
+  'blocks-own-pay-button',
+  'payment-after-address',
+  'blocks-payment-after-address',
+  'payment-not-abroad',
+  'payment-elsewhere-only',
+  'login-redirect',
+  'login-redirect-cart',
+  'login-redirect-script',
+  'cart-own-checkout-link',
+  'cart-minimum-no-button',
+  'steps-widget-gone',
+  'steps-review-slow',
+  'own-pay-button-fee',
+  'cod-with-postcode',
+  'order-button-hidden-captcha',
+  'order-button-hidden-badge',
+  'order-button-transparent',
+  'order-button-fades-in',
+  'own-pay-buttons-nameless',
+  'steps-own-pay-button-only',
+  'steps-list-hidden',
+  'blocks-cart-below',
+  'cart-script-button',
+  'login-in-place',
+  'login-in-place-cart',
+  'login-in-place-cut-off',
+  'login-in-place-crash',
+  'login-popup-no-checkout',
+  'login-account-form',
+  'order-button-hidden-message',
+  'cart-link-on-scroll',
 ] as const;
 export type BreakMode = (typeof BREAK_MODES)[number];
 
@@ -309,6 +357,7 @@ const TOTALS_UPDATE = `<script>setTimeout(function(){fetch('/wp-json/wc/store/v1
 const ORDER_REVIEW = `<style>#payment{position:relative}.blockUI.blockOverlay{position:absolute;inset:0;background:#fff;opacity:.6;z-index:1000;cursor:wait}</style>
 <script>(function(){var p=document.getElementById('payment');p.insertAdjacentHTML('beforeend','<div class="blockUI" style="display:none"></div><div class="blockUI blockOverlay"></div>');
 fetch('/?wc-ajax=update_order_review',{method:'POST',body:'security=1'}).then(function(r){if(!r.ok)throw 0;p.querySelectorAll('.blockUI').forEach(function(e){e.remove();});}).catch(function(){});})();</script>`;
+const HIDE_EMAIL = '<style>#billing_email_field{display:none!important}</style>';
 const FLOATING = `<style>.form-row{position:relative;margin:12px 0}form.checkout .form-row>label,.fl-ph{position:absolute;inset:0;z-index:3;margin:0;padding:8px 12px;cursor:text}</style>`;
 /** A basket that slides over the checkout. Its only X takes the product out of the cart. */
 const SIDE_BASKET = `<div id="xo-basket" style="display:none;position:fixed;inset:0;background:#fff;z-index:99999;padding:60px"><h3>Your basket</h3><p>Espresso Blend 250g <button type="button" class="remove" aria-label="Remove this item">&times;</button></p><p><button type="button" class="xo-close">Continue to checkout</button></p></div>
@@ -316,10 +365,68 @@ const SIDE_BASKET = `<div id="xo-basket" style="display:none;position:fixed;inse
 document.querySelector('#xo-basket .remove').onclick=function(){document.cookie='demo_cart=0;path=/';location.reload();};</script>`;
 const CART_REFUSED = '<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div><p>There are some issues with the items in your cart. Please go back to the cart page and resolve these issues before checking out.</p><p><a class="button wc-backward" href="/cart/">Return to cart</a></p></div>';
 
+/**
+ * A payment method with a button of its own, as PayPal has it: while it is chosen, a script hides the shop's
+ * order button and shows the method's in a box after the payment part.
+ */
+const OWN_PAY_BUTTON = `<style>.ppcp-hidden{display:none!important}</style><script>(function(){var o=document.querySelector('#place_order,.wc-block-components-checkout-place-order-button'),p=document.getElementById('payment')||o;
+p.insertAdjacentHTML('afterend','<div class="ppc-button-wrapper"><div id="ppc-button-ppcp-gateway"><button type="button" class="paypal-buttons" style="width:100%;height:45px">PayPal</button></div></div>');
+function show(){var all=document.querySelectorAll('input[type=radio]'),own=!all.length||all[0].checked;o.classList.toggle('ppcp-hidden',own);document.querySelector('.ppc-button-wrapper').style.display=own?'':'none';}
+document.addEventListener('change',show);setInterval(show,150);show();})();</script>`;
+/** Something a plugin prints right after the order button. */
+const atOrderButton = (markup: string) => `<script>document.getElementById('place_order').insertAdjacentHTML('afterend',${JSON.stringify(markup).replace(/</g, '\\u003c')});</script>`;
+const CHECKOUT_EXTRAS: Partial<Record<BreakMode, string>> = {
+  'email-hidden': HIDE_EMAIL,
+  'payment-list-hidden': '<style>#payment ul.payment_methods{display:none!important}</style>',
+  'order-button-hidden': '<style>#place_order{display:none!important}</style>',
+  'own-pay-button': OWN_PAY_BUTTON,
+  'own-pay-button-only': OWN_PAY_BUTTON,
+  // A captcha in front of the lost order button, or card logos in a frame below it.
+  'order-button-hidden-captcha': `<style>#place_order{display:none!important}</style>${atOrderButton('<div class="cf-turnstile"><iframe title="Widget" width="300" height="65" srcdoc="I am human"></iframe></div>')}`,
+  'order-button-hidden-badge': `<style>#place_order{display:none!important}</style>${atOrderButton('<iframe title="secure payment" width="260" height="40" srcdoc="Visa Mastercard"></iframe>')}`,
+  // PayPal's "pay in 3 instalments": a frame that names a provider and is no button.
+  'order-button-hidden-message': `<style>#place_order{display:none!important}</style>${atOrderButton('<div class="ppcp-messages"><iframe title="PayPal Message 1" width="300" height="40" srcdoc="Pay in 3 instalments"></iframe></div>')}`,
+  'order-button-transparent': '<style>#place_order{opacity:0!important;pointer-events:none!important}</style>',
+  // A theme that lets every part of the page appear once the visitor has scrolled to it.
+  'order-button-fades-in': `<style>#payment{margin-top:1500px;opacity:0;transition:opacity .4s}#payment.seen{opacity:1}</style><script>new IntersectionObserver(function(e){if(e[0].isIntersecting)e[0].target.classList.add('seen');}).observe(document.getElementById('payment'));</script>`,
+  // Every method has a button of its own that says nothing about who takes the payment.
+  'own-pay-buttons-nameless': `<style>#place_order{display:none!important}</style>${atOrderButton('<button type="button" id="own-btn" style="width:240px;height:45px">Continue with card</button>')}<script>document.addEventListener('change',function(e){document.getElementById('own-btn').textContent=e.target.value==='cod'?'Continue with cash':'Continue with card';});</script>`,
+  // Choosing cash on delivery adds its fee to its name.
+  'own-pay-button-fee': `${OWN_PAY_BUTTON}<script>document.addEventListener('change',function(e){if(e.target.value==='cod')document.querySelector('label[for=payment_method_cod]').textContent='Cash on delivery (+€2.00)';});</script>`,
+};
+/** Cash on delivery comes with the way of delivery, and that comes with the postcode. The page asks the shop once more. */
+const COD_LATER = `<script>var cod=document.querySelector('input[value=cod]').closest('.wc-block-components-radio-control-accordion-option');cod.remove();
+setTimeout(function(){fetch('/wp-json/wc/store/v1/cart').then(function(r){return r.json()}).then(function(c){if(c.shipping_address.postcode)document.getElementById('payment-method').append(cod);});},3000);</script>`;
+/** A membership plugin shows its login form in the place of the page, at the same address. */
+const MEMBERS_FORM = '<form name="loginform" action="/wp-login.php" method="post"><p><label>Username <input type="text" name="log"></label></p><p><label>Password <input type="password" name="pwd"></label></p><p><input type="submit" value="Log in"></p></form>';
+const MEMBERS_ONLY = `<h1>Members only</h1><div class="entry-content"><p>This content is restricted to site members.</p>${MEMBERS_FORM}</div>`;
+/** WooCommerce's own "My account" for a guest, printed where the checkout belongs: its notices, then the login form. */
+const ACCOUNT_LOGIN = '<h1>Checkout</h1><div class="entry-content"><p>Please log in to order.</p><div class="woocommerce"><div class="woocommerce-notices-wrapper"></div><h2>Login</h2><form class="woocommerce-form woocommerce-form-login login" method="post"><p><label>Username or email <input type="text" name="username"></label></p><p><label>Password <input type="password" name="password"></label></p><button type="submit" name="login" value="Log in">Log in</button></form></div></div>';
+/** What WordPress shows in the place of a page that is set to "password protected". */
+const PASSWORD_FORM = '<div class="entry-content"><form action="/wp-login.php?action=postpass" class="post-password-form" method="post"><p>Αυτό το περιεχόμενο προστατεύεται με κωδικό.</p><p><label>Κωδικός: <input name="post_password" type="password" size="20"></label> <input type="submit" name="Submit" value="Είσοδος"></p></form></div>';
+/** A theme with a cart of its own: the link to the checkout is drawn when its place comes into sight. */
+const LINK_ON_SCROLL = `<div style="height:2600px">You may also like</div><div id="pay-place" style="height:40px"></div><script>new IntersectionObserver(function(e,o){if(!e[0].isIntersecting)return;o.disconnect();e[0].target.innerHTML='<a class="button" href="/checkout/">Pay now</a>';}).observe(document.getElementById('pay-place'));</script>`;
+/** The block cart below a tall banner: while the place of its button is out of sight, the button is hidden on a wide screen. */
+const BLOCK_CART_BELOW = `<style>.is-below{display:none}</style><div style="height:1100px">Free delivery over 40 EUR</div><div class="wp-block-woocommerce-cart wc-block-cart"><table class="wc-block-cart-items"><tbody><tr class="wc-block-cart-items__row"><td>${PRODUCTS[0]!.name}</td></tr></tbody></table>
+<div class="wc-block-cart__submit"><div style="height:1px" id="place"></div><div class="wc-block-cart__submit-container is-below"><a class="wc-block-cart__submit-button" href="/checkout/">Proceed to Checkout</a></div></div></div>
+<script>new IntersectionObserver(function(e){document.querySelector('.wc-block-cart__submit-container').classList.toggle('is-below',!e[0].isIntersecting);}).observe(document.getElementById('place'));</script>`;
+const NO_METHODS_BLOCK = '<div class="wc-block-checkout__no-payment-methods-notice">There are no payment methods available.</div>';
+/** The block checkout with its sections as WooCommerce prints them: each is a step of the same kind, and all are shown at once. */
+const blockSections = (methods: string, hidden = '') => `${hidden ? `<style>${hidden}{display:none!important}</style>` : ''}<div class="wp-block-woocommerce-checkout wc-block-checkout"><form class="wc-block-components-form wc-block-checkout__form" action="/order/" method="post">
+<fieldset id="contact-fields" class="wc-block-checkout__contact-fields wc-block-components-checkout-step"><label for="email">Email address</label><input id="email" type="email" required></fieldset>
+<fieldset id="shipping-fields" class="wc-block-checkout__shipping-fields wc-block-components-checkout-step"><label for="shipping-city">City</label><input id="shipping-city" type="text" required></fieldset>
+<fieldset id="payment-method" class="wc-block-checkout__payment-method wc-block-components-checkout-step">${methods}</fieldset>
+<div class="wc-block-checkout__actions"><div class="wc-block-checkout__actions_row"><a href="/cart/" class="wc-block-components-checkout-return-to-cart-button">Return to Cart</a><button type="submit" class="wc-block-components-checkout-place-order-button">Place Order</button></div></div></form></div>`;
+const BLOCK_METHODS = ['stripe|Credit / debit card', 'cod|Cash on delivery']
+  .map((m) => m.split('|'))
+  .map(([id, name], i) => `<div class="wc-block-components-radio-control-accordion-option"><label><input type="radio" name="radio-control-wc-payment-method-options" value="${id}"${i ? '' : ' checked'}> <span class="wc-block-components-radio-control__label">${name}</span></label></div>`)
+  .join('');
+
 /** The checkout as the plugin Multi-Step Checkout prints it: every step is in the page, one is shown. */
 const stepsCheckout = (methods: string, loginFirst: boolean) => `<style>.wpmc-step-item{display:none!important}.wpmc-step-item.current{display:block!important}#payment{position:relative}</style><div class="woocommerce"><div class="wpmc-steps-wrapper">
 ${loginFirst ? `<div class="wpmc-step-item wpmc-step-login current">${LOGIN_FORM.replace('display:none', '')}</div>` : ''}<form name="checkout" method="post" class="checkout woocommerce-checkout" action="/order/">
-<div class="wpmc-step-item wpmc-step-billing${loginFirst ? '' : ' current'}"><p class="form-row"><label for="billing_email">Email address</label><input id="billing_email" name="billing_email" type="email"></p></div>
+<div class="wpmc-step-item wpmc-step-billing${loginFirst ? '' : ' current'}"><p class="form-row form-row-first validate-required" id="billing_first_name_field"><label for="billing_first_name">First name</label><input id="billing_first_name" name="billing_first_name"></p>
+<p class="form-row form-row-wide validate-required validate-email" id="billing_email_field"><label for="billing_email">Email address</label><input id="billing_email" name="billing_email" type="email"></p></div>
 <div class="wpmc-step-item wpmc-step-review"><table><tr class="cart_item"><td>Espresso Blend 250g</td></tr></table></div>
 <div class="wpmc-step-item wpmc-step-payment"><div id="payment" class="woocommerce-checkout-payment">${methods}<div class="form-row place-order"><button type="submit" class="button alt" id="place_order" value="Place order">Place order</button></div></div></div></form>
 <div class="wpmc-nav-wrapper"><button id="wpmc-next" class="button alt" type="button">Next</button></div></div></div>
@@ -344,6 +451,12 @@ function productList(): string {
 const CRITICAL_ERROR = `<!doctype html><html lang="en-US"><head><meta charset="utf-8"><title>WordPress › Error</title>
 <style>body{background:#f1f1f1;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}#error-page{background:#fff;color:#444;margin:2em auto;padding:1em 2em;max-width:700px;box-shadow:0 1px 1px rgba(0,0,0,.04);border:1px solid #ccd0d4}</style></head>
 <body id="error-page"><div class="wp-die-message"><p>There has been a critical error on this website.</p><p><a href="https://wordpress.org/documentation/article/faq-troubleshooting/">Learn more about troubleshooting WordPress.</a></p></div></body></html>`;
+
+/** The address this visit's cart has: the shop's own country at first, or none, and then what the customer gave. */
+function addressIn(req: http.IncomingMessage): { country?: string } {
+  const m = /(?:^|;\s*)demo_address=([^;]+)/.exec(req.headers.cookie ?? '');
+  return m ? (JSON.parse(decodeURIComponent(m[1]!)) as { country?: string }) : {};
+}
 
 function cartCount(req: http.IncomingMessage): number {
   const m = /(?:^|;\s*)demo_cart=(\d+)/.exec(req.headers.cookie ?? '');
@@ -457,6 +570,11 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
     if (!browserChecks && mode !== 'required-field-everywhere' && !(mode === 'required-field-by-script' && first)) return '';
     return `<div class="wc-pao-addon-container"><label for="addon-label">Name on the label <em class="required">*</em></label> <input type="text" id="addon-label" name="addon-label"${browserChecks ? ' required' : ''}></div>`;
   };
+  /** Methods that are limited to a country, or to a way of delivery that needs one. */
+  const paysFrom = (country?: string) => {
+    if (mode === 'no-location-no-payment' || mode === 'payment-elsewhere-only') return false;
+    return !/payment-after-address|payment-not-abroad/.test(mode) || country === 'CY';
+  };
   const productForm = (p: Product) =>
     `<form class="cart" method="post" action="/?add-to-cart=${p.id}"><input type="number" name="quantity" value="1" min="1">${customerField(p)}<button type="submit" name="add-to-cart" value="${p.id}" class="single_add_to_cart_button button alt">Add to cart</button></form>`;
 
@@ -499,7 +617,7 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
       if (mode === 'order-review-crash' || mode === 'steps-review-crash') return html(500, CRITICAL_ERROR);
       if (mode === 'order-review-stale') return html(403, '-1');
       if (mode === 'order-review-firewall') return html(403, '<h1>403 Forbidden</h1>');
-      return void setTimeout(() => json(200, { result: 'success' }), 5_000);
+      return void setTimeout(() => json(200, { result: 'success' }), mode === 'steps-review-slow' ? 10_000 : 5_000);
     }
     if (path !== '/' && !path.startsWith('/wp-content/')) {
       if (mode === 'permalinks') return html(404, APACHE_404);
@@ -609,11 +727,12 @@ b.addEventListener('click',function(e){if(b.classList.contains('disabled'))e.pre
       let body = '';
       req.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
       req.on('end', () => {
-        const address = { country: mode === 'no-location' ? '' : mode === 'visitor-abroad' ? 'US' : mode === 'delivery-none-abroad' ? 'DE' : mode === 'delivery-cyprus-only' ? 'GR' : 'CY', postcode: '', ...(body ? (JSON.parse(body) as { shipping_address?: object }).shipping_address : {}) };
+        const nowhere = mode === 'no-location' || mode === 'no-location-no-payment' || mode === 'payment-elsewhere-only' || mode.endsWith('payment-after-address');
+        const address = { country: nowhere ? '' : mode === 'payment-not-abroad' ? 'US' : mode === 'visitor-abroad' ? 'US' : mode === 'delivery-none-abroad' ? 'DE' : mode === 'delivery-cyprus-only' ? 'GR' : 'CY', postcode: '', ...(body ? (JSON.parse(body) as { shipping_address?: object }).shipping_address : mode === 'cod-with-postcode' ? addressIn(req) : {}) };
         if (body && req.headers.nonce !== 'demo-nonce') return json(401, { code: 'woocommerce_rest_missing_nonce', message: 'Missing the Nonce header.' });
         const n = cartCount(req);
         const offered =
-          mode === 'no-delivery' || mode === 'delivery-none-abroad' ? false : mode === 'no-location' || mode === 'delivery-cyprus-only' || mode === 'visitor-abroad' ? address.country === 'CY' : mode === 'delivery-after-address' ? address.postcode !== '' : mode === 'delivery-by-area' ? address.postcode === '3035' : true;
+          mode === 'no-delivery' || mode === 'delivery-none-abroad' || mode === 'payment-elsewhere-only' ? false : mode === 'no-location' || mode === 'delivery-cyprus-only' || mode === 'visitor-abroad' || mode === 'blocks-payment-after-address' ? address.country === 'CY' : mode === 'delivery-after-address' || mode === 'cod-with-postcode' ? address.postcode !== '' : mode === 'delivery-by-area' ? address.postcode === '3035' : true;
         json(
           200,
           {
@@ -623,10 +742,12 @@ b.addEventListener('click',function(e){if(b.classList.contains('disabled'))e.pre
             needs_shipping: n > 0,
             has_calculated_shipping: n > 0,
             shipping_address: address,
+            billing_address: address,
+            payment_methods: mode === 'payment' || mode === 'payment-greek' || mode === 'blocks-no-payment' || (mode !== 'blocks-payment-after-address' && !paysFrom(address.country)) ? [] : ['stripe', 'cod'],
             shipping_rates: n > 0 ? [{ package_id: 0, destination: address, shipping_rates: offered ? [{ rate_id: 'flat_rate:1', name: 'Courier delivery' }] : [] }] : [],
             errors: n > 0 && mode === 'min-order' ? [{ code: 'min_order', message: MIN_ORDER }] : n > 0 && mode === 'cart-service-down' ? [{ code: 'error', message: SERVICE_DOWN }] : [],
           },
-          { nonce: 'demo-nonce' },
+          { nonce: 'demo-nonce', ...(body ? { 'set-cookie': `demo_address=${encodeURIComponent(JSON.stringify(address))}; Path=/; SameSite=Lax` } : {}) },
         );
       });
       return;
@@ -662,24 +783,46 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
       const added = url.searchParams.has('added')
         ? '<div class="woocommerce-message" role="alert"><a href="/shop/" class="button wc-forward">Continue shopping</a> Product has been added to your cart.</div>'
         : '';
+      if (mode === 'password-cart') return html(200, layout('Cart', `<h1>Cart</h1>${PASSWORD_FORM}`, 'woocommerce-cart woocommerce-page'));
+      if (mode === 'login-in-place-cart') return html(200, layout('Cart', MEMBERS_ONLY, 'woocommerce-cart woocommerce-page'));
+      if (mode === 'blocks-cart-below') return html(200, layout('Cart', BLOCK_CART_BELOW));
       return html(
         200,
         layout(
           'Cart',
-          `${added}<h1>Cart</h1><form class="woocommerce-cart-form"><table><tr><th>Product</th><th>Qty</th><th>Total</th></tr><tr class="cart_item"><td>${PRODUCTS[0]!.name}</td><td>${n}</td><td>${PRODUCTS[0]!.price}</td></tr></table></form>
-<div class="wc-proceed-to-checkout" style="margin-top:20px"><a href="/checkout/" class="checkout-button button alt wc-forward">Proceed to checkout</a></div>`,
+          `${added}<nav><a href="/checkout/">Checkout</a></nav>${mode === 'cart-minimum-no-button' ? `<ul class="woocommerce-error" role="alert"><li>${MIN_ORDER}</li></ul>` : ''}<h1>Cart</h1><form class="woocommerce-cart-form"><table><tr><th>Product</th><th>Qty</th><th>Total</th></tr><tr class="cart_item"><td>${PRODUCTS[0]!.name}</td><td>${n}</td><td>${PRODUCTS[0]!.price}</td></tr></table></form>
+${mode === 'cart-own-checkout-link' ? '<p><a href="/checkout/" class="button">Pay for my coffee</a></p>' : mode === 'cart-script-button' ? '<p><button type="button" onclick="location.href=\'/checkout/\'">Checkout now</button></p>' : mode === 'cart-link-on-scroll' ? LINK_ON_SCROLL : ''}<div class="${mode === 'cart-link-on-scroll' ? 'cart-end' : 'wc-proceed-to-checkout'}" style="margin-top:20px">${/no-checkout-button$|^cart-own|^cart-link|^cart-script|no-button$|^no-way/.test(mode) ? '' : '<a href="/checkout/" class="checkout-button button alt wc-forward">Proceed to checkout</a>'}</div>`,
         ),
       );
     }
 
+    // "Log in before checkout": guests who open the page are sent to the login page.
+    if (cartCount(req) && ((mode.startsWith('login-redirect') && path === '/checkout/') || (mode === 'login-redirect-cart' && path === '/cart/'))) {
+      if (mode === 'login-redirect-script') return html(200, layout('Checkout', '<script>location.replace("/my-account/?redirect_to=checkout");</script>'));
+      return html(302, '', { location: mode === 'login-redirect-broken' ? '/privacy-policy/' : '/my-account/?redirect_to=checkout' });
+    }
     if (path === '/checkout/') {
       if (mode === 'checkout') return html(500, CRITICAL_ERROR);
+      if (mode === 'cart-minimum-no-button' || mode === 'no-way-to-checkout') return html(404, layout('Not found', '<h1>Page not found</h1>'));
+      if (mode === 'password-checkout') return html(200, layout('Checkout', `<h1>Checkout</h1>${PASSWORD_FORM}`, 'woocommerce-checkout woocommerce-page'));
+      if (mode === 'login-account-form') return html(200, layout('Checkout', ACCOUNT_LOGIN, 'woocommerce-checkout woocommerce-account woocommerce-page'));
+      if (mode.startsWith('login-in-place') || mode === 'login-popup-no-checkout') {
+        // The body keeps WooCommerce's mark, because the address is still that of the checkout.
+        const page = (body: string) => layout('Checkout', body, 'woocommerce-checkout woocommerce-page');
+        if (mode === 'login-popup-no-checkout') return html(200, page(`<h1>Checkout</h1><div class="acme-popup" style="position:fixed;bottom:0">${MEMBERS_FORM}</div>`));
+        const cutOff = page(`${MEMBERS_ONLY}${DIED_WITH_TEXT}${CUT}`);
+        return html(200, mode === 'login-in-place-cut-off' ? cutOff.slice(0, cutOff.indexOf(CUT)) : page(`${mode === 'login-in-place-crash' ? LONG_MENU : ''}${MEMBERS_ONLY}${mode === 'login-in-place-crash' ? PHP_FATAL_PLAIN : ''}`));
+      }
       if (mode === 'min-order' || mode === 'cart-service-down') return html(200, layout('Checkout', `<h1>Checkout</h1>${CART_REFUSED}`));
       if (mode === 'checkout-page') return html(200, layout('Privacy policy', `${SEARCH_WIDGET}<h1>Privacy policy</h1><p>We only keep what we need to send your order.</p>`));
       if (mode === 'blocks' || mode === 'blocks-no-payment') {
         const form = LOGIN_CHECKOUTS['offered-blocks']!;
         const body = mode === 'blocks' ? form : form.replace(/(<div class="wc-block-checkout__payment-method">)[\s\S]*?<\/div>/, '$1<div class="wc-block-checkout__no-payment-methods-notice">There are no payment methods available.</div></div>');
         return html(200, layout('Checkout', `<h1>Checkout</h1>${body}${TOTALS_UPDATE}`));
+      }
+      if (mode.startsWith('blocks-') || mode === 'cod-with-postcode') {
+        const hidden = mode === 'blocks-email-hidden' ? '.wc-block-checkout__contact-fields' : mode === 'blocks-payment-hidden' ? '.wc-block-checkout__payment-method' : '';
+        return html(200, layout('Checkout', `<h1>Checkout</h1>${blockSections(paysFrom(addressIn(req).country) ? BLOCK_METHODS : NO_METHODS_BLOCK, hidden)}${mode === 'blocks-own-pay-button' ? OWN_PAY_BUTTON : mode === 'cod-with-postcode' ? COD_LATER : ''}`));
       }
       if (mode === 'rest-closed' || mode === 'rest-firewall') return html(200, layout('Checkout', `<h1>Checkout</h1>${LOGIN_CHECKOUTS['offered-blocks']}`));
       // A half-finished update: the block's place on the page is there, the script that fills it is not.
@@ -700,21 +843,23 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
       const methods =
         mode === 'free-order'
           ? ''
-          : mode === 'payment'
+          : mode === 'own-pay-button-only' || mode === 'steps-own-pay-button-only'
+          ? '<ul class="wc_payment_methods payment_methods methods"><li class="wc_payment_method payment_method_ppcp-gateway"><input type="radio" name="payment_method" value="ppcp-gateway" checked style="display:none"> <label>PayPal</label></li></ul>'
+          : mode === 'payment' || !paysFrom(addressIn(req).country)
           ? '<ul class="wc_payment_methods payment_methods methods"><li class="woocommerce-notice woocommerce-notice--info woocommerce-info">Sorry, it seems that there are no available payment methods. Please contact us if you require assistance.</li></ul>'
           : mode === 'payment-greek' || mode === 'steps-no-payment'
           ? NO_METHODS_GREEK
           : `<ul class="wc_payment_methods payment_methods methods">${classicPayments(payments)}</ul>`;
-      if (mode.startsWith('steps-')) return html(200, layout('Checkout', `<h1>Checkout</h1>${stepsCheckout(methods, mode === 'steps-login-first')}${mode === 'steps-review-crash' ? ORDER_REVIEW : ''}`));
+      if (mode.startsWith('steps-')) return html(200, layout('Checkout', `<h1>Checkout</h1>${stepsCheckout(methods, mode === 'steps-login-first')}${mode.startsWith('steps-review') ? ORDER_REVIEW : mode === 'steps-email-hidden' ? HIDE_EMAIL : mode === 'steps-own-pay-button-only' ? OWN_PAY_BUTTON : mode === 'steps-order-transparent' ? CHECKOUT_EXTRAS['order-button-transparent'] : mode === 'steps-list-hidden' ? CHECKOUT_EXTRAS['payment-list-hidden'] : mode === 'steps-script-gone' ? '<script src="/wp-content/plugins/wp-multi-step-checkout/assets/js/script-gone.js?ver=2.36"></script>' : mode === 'steps-widget-gone' ? '<script src="http://reviews-partner.invalid/wp-content/plugins/stars/widget.js"></script>' : ''}`, 'woocommerce-js has-coupon-code-fields'));
       return html(
         200,
         layout(
           'Checkout',
           `<h1>Checkout</h1><form name="checkout" method="post" class="checkout woocommerce-checkout" action="/order/">
-<label for="billing_first_name">First name</label><input id="billing_first_name" name="billing_first_name">
-<p class="form-row"><label for="billing_email">Email address</label><span class="woocommerce-input-wrapper"><input id="billing_email" name="billing_email" type="email">${mode === 'words-over-field' ? '<span class="fl-ph">Your email</span>' : ''}</span></p>
+<p class="form-row form-row-first validate-required" id="billing_first_name_field"><label for="billing_first_name">First name</label><input id="billing_first_name" name="billing_first_name"></p>
+<p class="form-row form-row-wide validate-required validate-email" id="billing_email_field"><label for="billing_email">Email address</label><span class="woocommerce-input-wrapper"><input id="billing_email" name="billing_email" type="email">${mode === 'words-over-field' ? '<span class="fl-ph">Your email</span>' : ''}</span></p>
 <div id="payment" class="woocommerce-checkout-payment"${mode === 'payment-hidden' ? ' style="display:none"' : ''}>${methods}<button type="submit" class="button alt" name="woocommerce_checkout_place_order" id="place_order" value="Place order">Place order</button></div></form>${
-            mode.startsWith('order-review') ? ORDER_REVIEW : mode === 'side-basket' ? SIDE_BASKET : mode === 'label-over-field' || mode === 'words-over-field' ? FLOATING : ''
+            mode.startsWith('order-review') ? ORDER_REVIEW : mode === 'side-basket' ? SIDE_BASKET : mode === 'label-over-field' || mode === 'words-over-field' ? FLOATING : CHECKOUT_EXTRAS[mode] ?? ''
           }`,
         ),
       );

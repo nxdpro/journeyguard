@@ -53,7 +53,7 @@ describe('the payment methods a check reads', () => {
     const [run] = await runWith('none', [{ preset: 'woocommerce' }]);
     assert.equal(run!.failedStage, 'Payment');
     assert.match(String(run!.info.paymentMethods), /Cash on delivery/, 'the stage got as far as the list');
-    assert.match(run!.stages.find((s) => s.name === 'Payment')!.error ?? '', /place_order|not visible/i);
+    assert.match(run!.stages.find((s) => s.name === 'Payment')!.error ?? '', /no button to place the order/);
     assert.equal(run!.payments, undefined);
   });
 
@@ -139,7 +139,7 @@ describe('a payment method disappears from a shop', () => {
       shop.setPayments([cod, iris]);
       assert.equal(await checks(3), 1, 'told at the second miss, once');
       assert.equal(received[0]!.event, 'payment-change');
-      assert.match(received[0]!.title, /Demo: «Credit \/ debit card» is no longer offered at checkout$/);
+      assert.match(received[0]!.title, /Demo: “Credit \/ debit card” is no longer offered at checkout$/);
       assert.match(received[0]!.text, /offered in 4 checks/);
       assert.match(received[0]!.text, /Offered now: Cash on delivery, IRIS \(new\)/);
       // The same label behind another gateway is the same method; moving to the block checkout changes nothing.

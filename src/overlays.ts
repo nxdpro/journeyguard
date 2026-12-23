@@ -33,9 +33,10 @@ const POPUP_CLOSE = [
 /**
  * Looks for one thing to dismiss: a known reject or close button, or, inside an element that is
  * clearly a cookie banner, a button labelled "reject" / "necessary only" in English or Greek.
- * Marks it so Playwright can click it like a person would.
+ * Marks it so Playwright can click it like a person would. A button that would send a form with
+ * something to fill in (a newsletter) is left alone; saying no to cookies can be a form of its own.
  */
-function findDismissible(selectors: string[]): string | null {
+function findDismissible({ reject, close }: { reject: string[]; close: string[] }): string | null {
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
     const st = getComputedStyle(el);
@@ -50,17 +51,32 @@ function findDismissible(selectors: string[]): string | null {
     el.setAttribute('data-journeyguard-dismiss', '');
     return why;
   };
-  for (const sel of selectors) {
+  // The click may land on a button in the element, or on a label that stands for one: see findCloseButton.
+  const formSentBy = (el: Element): HTMLFormElement | null => {
+    for (const part of [el.closest('button, input'), el.closest('label'), ...Array.from(el.querySelectorAll('button, input, label'))]) {
+      const control = (part instanceof HTMLLabelElement ? part.control : part) as HTMLButtonElement | HTMLInputElement | null;
+      const form = control && /^(?:submit|image)$/.test(control.type) ? control.form : null;
+      if (form && (control!.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() !== 'dialog') return form;
+    }
+    return null;
+  };
+  for (const sel of reject) {
     const el = all(sel).find(visible);
     if (el) return mark(el, sel);
   }
+  for (const sel of close) {
+    const el = all(sel).find((e) => visible(e) && !formSentBy(e));
+    if (el) return mark(el, sel);
+  }
+  const asksForText = (form: HTMLFormElement | null) =>
+    !!form && Array.from(form.elements).some((e) => e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(?:hidden|checkbox|radio|submit|image|button|reset)$/.test((e as HTMLInputElement).type)));
   const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ς/g, 'σ').replace(/\s+/g, ' ').trim();
   const REJECT =
     /^(?:reject(?: all)?(?: cookies)?|reject non-essential(?: cookies)?|decline(?: all)?|deny(?: all)?|refuse(?: all)?|only (?:necessary|essential|required)(?: cookies)?|(?:necessary|essential|required) (?:cookies )?only|accept (?:only )?(?:necessary|essential)(?: cookies)?(?: only)?|use (?:only )?necessary cookies(?: only)?|continue without accepting|απορριψη(?: ολων| μη απαραιτητων)?(?: cookies)?|απορριπτω|αρνηση(?: ολων)?|μονο (?:τα )?(?:απαραιτητα|αναγκαια|βασικα)(?: cookies)?|αποδοχη (?:μονο )?(?:των )?απαραιτητων|συνεχεια χωρισ αποδοχη)$/;
   const banners = all('[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], [id*=gdpr i], [class*=gdpr i], [aria-label*=cookie i]').filter(visible);
   for (const banner of banners) {
     const button = Array.from(banner.querySelectorAll('button, a, [role=button]')).find(
-      (b) => visible(b) && REJECT.test(plain((b as HTMLElement).innerText || b.getAttribute('aria-label') || '')),
+      (b) => visible(b) && !asksForText(formSentBy(b)) && REJECT.test(plain((b as HTMLElement).innerText || b.getAttribute('aria-label') || '')),
     );
     if (button) return mark(button, `cookie banner: ${plain((button as HTMLElement).innerText).slice(0, 40)}`);
   }
@@ -69,8 +85,12 @@ function findDismissible(selectors: string[]): string | null {
 
 /**
  * Finds a way to close whatever lies on top of a control: an X or a "close" / "no thanks" button in
- * the pop-up itself. Never a button that agrees to something, never a link that leads elsewhere, and
- * never the X that takes a product out of the cart: a basket that slides over the page has one per line.
+ * the pop-up itself. Never a button that agrees to something, never a link that leads elsewhere, never
+ * one that sends a form (a button without a type does, and the form may sign somebody up), and never the
+ * X that takes a product out of the cart: a basket that slides over the page has one per line.
+ *
+ * A box around a control has the same words as the control, and a click in its middle may miss it or land
+ * on something else: controls come first, and then boxes that carry the name of an icon without one.
  */
 function findCloseButton(target: Element): boolean {
   const box = target.getBoundingClientRect();
@@ -81,19 +101,28 @@ function findCloseButton(target: Element): boolean {
   document.querySelectorAll('[data-journeyguard-dismiss]').forEach((el) => el.removeAttribute('data-journeyguard-dismiss'));
   const plain = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ς/g, 'σ').replace(/\s+/g, ' ').trim();
   const CLOSE = /^(?:x|×|✕|✖|✗|close(?: (?:this )?(?:popup|pop-up|dialog|window|modal))?|dismiss|no,? thanks|not now|κλεισιμο|οχι,? ευχαριστω|οχι τωρα|cerrar|no,? gracias|ahora no)$/;
-  for (const el of [layer, ...Array.from(layer.querySelectorAll('*'))]) {
+  const sendsForm = (el: Element | null): boolean => {
+    const control = (el instanceof HTMLLabelElement ? el.control : el) as HTMLButtonElement | HTMLInputElement | null;
+    return !!control?.form && /^(?:submit|image)$/.test(control.type) && (control.getAttribute('formmethod') ?? control.form.getAttribute('method') ?? '').toLowerCase() !== 'dialog';
+  };
+  const leadsAway = (href: string | null | undefined) => !!href && !/^(?:#|javascript:)/i.test(href);
+  const isNameless = (el: Element) =>
+    !el.matches('select, textarea') && ![(el as HTMLElement).innerText, el.getAttribute('aria-label'), el.getAttribute('title')].some(plain) && Array.from(el.querySelectorAll('img')).every((img) => !plain(img.alt) || CLOSE.test(plain(img.alt)));
+  const all = [layer, ...Array.from(layer.querySelectorAll('*'))].map((el) => ({ el, inside: Array.from(el.querySelectorAll('button, input, select, textarea, a, label, [role=button]')) }));
+  for (const { el, inside } of [...all.filter((x) => !x.inside.length), ...all.filter((x) => x.inside.length)]) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
-    const href = el.closest('a')?.getAttribute('href');
-    if (href && !/^(?:#|javascript:)/i.test(href)) continue;
+    if ([el.closest('a'), ...inside].some((a) => leadsAway(a?.getAttribute('href')))) continue;
+    if ([el.closest('button, input'), el.closest('label'), ...inside].some(sendsForm)) continue;
     // What a control calls itself comes before the sign drawn on it.
     const names = [el.getAttribute('aria-label'), el.getAttribute('title')].map(plain).filter(Boolean);
     const text = plain((el as HTMLElement).innerText);
+    if (inside.length && !(inside.every(isNameless) && (names.length || el instanceof HTMLLabelElement))) continue;
     if (!(names.length ? names.every((n) => CLOSE.test(n)) : CLOSE.test(text))) continue;
     // A bare X says nothing about what it closes: inside a basket, or next to other words, it may remove a line.
     if (!names.length && /^[x×✕✖✗]$/.test(text)) {
       const control = el.closest('button, a, [role=button]') ?? el;
-      const around: string[] = [];
+      const around = inside.map((e) => `${e.id} ${e.getAttribute('class') ?? ''} ${e.getAttribute('name') ?? ''}`);
       for (let up: Element | null = control; up && layer.contains(up); up = up.parentElement) around.push(`${up.id} ${up.getAttribute('class') ?? ''} ${up.getAttribute('aria-label') ?? ''}`);
       if (/cart|basket|item|product|remove|delete/i.test(around.join(' '))) continue;
       if (Array.from(control.parentElement?.childNodes ?? []).some((n) => n.nodeType === 3 && plain(n.textContent) !== '')) continue;
@@ -121,7 +150,7 @@ export async function dismissOverlays(page: Page, budgetMs = 4_000): Promise<str
   const deadline = Date.now() + budgetMs;
   // A banner and a pop-up can be stacked, so look again after each click.
   for (let i = 0; i < 3 && Date.now() < deadline; i++) {
-    const found = await page.evaluate(findDismissible, [...CONSENT_REJECT, ...POPUP_CLOSE]).catch(() => null);
+    const found = await page.evaluate(findDismissible, { reject: CONSENT_REJECT, close: POPUP_CLOSE }).catch(() => null);
     if (!found) break;
     const clicked = await page
       .locator('[data-journeyguard-dismiss]')

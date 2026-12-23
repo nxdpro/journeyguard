@@ -57,6 +57,27 @@ export const thumb = (v: Version, p: { id: number; name: string; url: string }) 
 export const home = (v: Version, thumbs: string) => wrap('common-home', `<h3>Featured</h3><div class="row">${thumbs}</div>`);
 export const category = (thumbs: string, more = false) =>
   wrap('product-category', `<h2>Desktops</h2><div class="row">${thumbs}</div>${more ? '<ul class="pagination"><li class="active"><span>1</span></li><li><a href="index.php?route=product/category&amp;path=20&amp;page=2">2</a></li></ul>' : ''}`);
+/** A category (or the special offers) in which nothing is for sale: OpenCart's own sentence and the way on. */
+export const emptyCategory = (v: Version) =>
+  wrap('product-category', `<h2>Desktops</h2><p>There are no products to list in this category.</p>${v === 3 ? '<div class="buttons"><div class="pull-right"><a href="index.php?route=common/home" class="btn btn-primary">Continue</a></div></div>' : '<div class="text-end"><a href="index.php?route=common/home" class="btn btn-primary">Continue</a></div>'}`);
+/** One with nothing but the categories below it. */
+export const folder = (...below: string[]) =>
+  wrap('product-category', `<h2>Desktops</h2><h3>Refine Search</h3><div class="row"><div class="col-sm-3"><ul>${below.map((href) => `<li><a href="${href}">PC (0)</a></li>`).join('')}</ul></div></div>`);
+/** What OpenCart 3 answers to every address, with HTTP 200, when its database refuses a query. */
+export const QUERY_FAILED = `<b>Warning</b>: mysqli::query(): (42000/1142): DELETE command denied to user 'shop'@'172.20.0.4' for table \`shop\`.\`oc_cart\` in <b>/var/www/html/system/library/db/mysqli.php</b> on line <b>25</b><b>Warning</b>: mysqli::query(): (42000/1142): INSERT, DELETE command denied to user 'shop'@'172.20.0.4' for table \`shop\`.\`oc_session\` in <b>/var/www/html/system/library/db/mysqli.php</b> on line <b>25</b>`;
+/** What an encoded extension prints in place of a page when its loader is missing. */
+export const NO_LOADER = 'Site error: the ionCube PHP Loader needs to be installed.';
+/** The products of a theme of its own: none of OpenCart's names is left. */
+export const ownGrid = wrap('product-category', '<h2>Desktops</h2><div class="theme-grid"><a class="theme-card" href="/iphone-page"><img src="image/40.jpg" alt=""/>iPhone</a></div>');
+export const CUT = '<!-- the content -->';
+/** The side column of a category page: it comes before the content. */
+export const column = '<div id="product-category" class="container"><ul class="breadcrumb"><li><a href="/">Home</a></li></ul><div class="row"><aside id="column-left"><a href="index.php?route=product/manufacturer.info&amp;manufacturer_id=7"><img src="image/hp.jpg" alt="HP"/></a></aside>';
+/** A homepage the owner wrote: a picture and a link in the owner's words. */
+export const landing = (href: string) => `<div><h1>The phone</h1><p><a href="${href}"><img src="image/40.jpg" alt=""/></a></p><p><a class="btn btn-primary" href="${href}">Buy now</a></p></div>`;
+/** The special offers when there are none. */
+export const noOffers = wrap('product-special', '<h2>Special Offers</h2><p>There are no special offer products to list.</p><div class="buttons"><div class="pull-right"><a href="index.php?route=common/home" class="btn btn-primary">Continue</a></div></div>');
+/** The picture in the slideshow of a new shop links to a product that is gone. */
+export const banner = (id: number) => `<div class="swiper-viewport"><a href="index.php?route=product/product&amp;path=57&amp;product_id=${id}"><img src="image/banner.jpg" alt="" /></a></div>`;
 export const maintenance = wrap('common-maintenance', '<h1 style="text-align:center;">We are currently performing some scheduled maintenance. <br/>We will be back as soon as possible. Please check back soon.</h1>');
 export const notFound = (text: string) => wrap('error-not-found', `<h1>${text}</h1><p>${text}</p><div class="pull-right"><a href="index.php?route=common/home" class="btn btn-primary">Continue</a></div>`);
 

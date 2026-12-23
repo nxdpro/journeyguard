@@ -53,7 +53,7 @@ for (const s of SHOPS) {
         assert.deepEqual([broken.run.failedStage, broken.events], ['Ταμείο', ['failure']]);
         const back = await play(r, 'login');
         assert.deepEqual(back.events, ['recovery']);
-        assert.match(back.sent.en[0]!.title, /the checkout page loads again and asks customers to log in/);
+        assert.match(back.sent.en[0]!.title, /the cart or the checkout page loads again and asks customers to log in/);
         assert.match(back.sent.en[0]!.text, /JourneyGuard cannot test beyond the login\./);
         assert.match(back.sent.el[0]!.title, /φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν/);
         assert.match(back.sent.es[0]!.title, /vuelve a cargarse y pide a los clientes que inicien sesión/);
@@ -75,7 +75,7 @@ for (const s of SHOPS) {
         assert.deepEqual((await play(r, 'broken')).events, ['failure']);
         const notice = await play(r, 'login');
         assert.deepEqual(notice.events, ['login-started']);
-        assert.match(notice.sent.en[0]!.text, /Either you switched guest checkout off yourself.*Or you did not[\s\S]*can no longer be confirmed as fixed/);
+        assert.match(notice.sent.en[0]!.text, /Either you closed that page to guests yourself.*Or you did not[\s\S]*can no longer be confirmed as fixed/);
         assert.deepEqual((await play(r, 'login')).events, []);
       });
     });

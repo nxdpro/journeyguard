@@ -47,10 +47,12 @@ export interface JourneyState {
   /** The first run that saw the alerted outage over, while the message that says so has not been delivered. */
   recoveredAt?: string;
   /**
-   * R13: the journey failed again (`since`) after it had been seen repaired (`repairedAt`), and the alert about
-   * that has not been delivered. Until it is, the open alert and everything above are about the first outage.
+   * R13: the journey failed again (`since`) after it had been seen repaired (`repairedAt`), and the alert about that
+   * has not been delivered. Until it is, the open alert is about the first outage; `failedStage` is about this one.
    */
   brokeAgain?: { repairedAt: string; since: string };
+  /** R13: how many outages there were since the open alert was sent, that one included, when there was more than one. */
+  outages?: number;
   /**
    * The messages that quiet hours kept back, each with the end of the quiet period that held it first.
    * An entry stays until its message was delivered or is no longer due (stillWaiting()), so a message

@@ -17,7 +17,7 @@ import { Store } from './store.js';
 import { infoList } from './render.js';
 import { dateTime, localizeError, localizeReason, t } from './i18n.js';
 import type { AlertConfig, Config, Language, ResolvedJourney, ResolvedSite, RunResult } from './types.js';
-import { formatDuration, siteBase } from './util.js';
+import { formatDuration, looksSecret, siteBase } from './util.js';
 import { activePause, changePauses, DEFAULT_PAUSE_MS, parsePauseFor, pauseEnd, pauseFile, readPauses, withoutPause, withPause, type ActivePause } from './pause.js';
 import { instantOf, quietRange, windowText } from './timewindow.js';
 import { VERSION } from './version.js';
@@ -194,12 +194,15 @@ const SAY = {
   },
 } satisfies Record<Lang, unknown>;
 
+/** The modes of the demo in which something is broken for good. Many others look like a fault and are none. */
+const DEMO_FAULTS = new Set<string>(['checkout', 'add-to-cart', 'payment', 'cart-session', 'contact', 'down', 'flaky-checkout']);
 /** The demo's narration. CI reads the English lines, so keep their wording. */
-const DEMO_SAY: Record<Lang, { running: string; healthy: string; broken: (mode: string) => string; dashboard: string; stop: string; toggle: string }> = {
+const DEMO_SAY: Record<Lang, { running: string; healthy: string; broken: (mode: string) => string; changed: (mode: string) => string; dashboard: string; stop: string; toggle: string }> = {
   en: {
     running: 'demo shop running at',
     healthy: '1) The shop is healthy:',
     broken: (mode) => `2) Now we break it (--break ${mode}) — this is what an owner normally never notices:`,
+    changed: (mode) => `2) Now we change something (--break ${mode}). This is what JourneyGuard says about it:`,
     dashboard: 'Dashboard:',
     stop: '(Ctrl+C to stop)',
     toggle: 'Toggle failures live',
@@ -208,6 +211,7 @@ const DEMO_SAY: Record<Lang, { running: string; healthy: string; broken: (mode: 
     running: 'το δοκιμαστικό eShop τρέχει στο',
     healthy: '1) Το eShop λειτουργεί κανονικά:',
     broken: (mode) => `2) Τώρα το «σπάμε» (--break ${mode}): αυτό συνήθως δεν το προσέχει κανείς:`,
+    changed: (mode) => `2) Τώρα αλλάζουμε κάτι (--break ${mode}). Δείτε τι λέει το JourneyGuard:`,
     dashboard: 'Πίνακας ελέγχου:',
     stop: '(Ctrl+C για τερματισμό)',
     toggle: 'Αλλάξτε τη βλάβη ζωντανά',
@@ -216,6 +220,7 @@ const DEMO_SAY: Record<Lang, { running: string; healthy: string; broken: (mode: 
     running: 'la tienda de demostración funciona en',
     healthy: '1) La tienda funciona bien:',
     broken: (mode) => `2) Ahora la rompemos (--break ${mode}): esto es lo que normalmente nadie nota:`,
+    changed: (mode) => `2) Ahora cambiamos algo (--break ${mode}). Esto es lo que dice JourneyGuard:`,
     dashboard: 'Panel:',
     stop: '(Ctrl+C para salir)',
     toggle: 'Cambia el fallo en directo',
@@ -265,7 +270,7 @@ async function load(file: string, overrides: { headed?: boolean; port?: string; 
 
 async function writeReport(file: string, runs: RunResult[], config: Config, json = false): Promise<boolean> {
   const store = new Store(config.settings.dataDir);
-  const html = await renderReport(viewsFromRuns(runs, await store.readState(), config.settings.timezone), config.settings, (run, f) => store.artifactPath(run.siteId, run.journeyId, run.id, f) ?? '');
+  const html = await renderReport(viewsFromRuns(runs, await store.readState(), resolveSites(config)), config.settings, (run, f) => store.artifactPath(run.siteId, run.journeyId, run.id, f) ?? '');
   try {
     await writeFile(file, html);
   } catch (e) {
@@ -547,7 +552,8 @@ async function cmdValidate(values: Values): Promise<number> {
   console.log(`${green('✔')} ${config.path} is valid`);
   for (const w of config.warnings ?? []) console.warn(yellow(`! ${w}`));
   for (const s of sites) {
-    console.log(`  ${bold(s.name)} ${dim(s.url)}`);
+    // The name is not checked, so anything can stand there; of an address with a secret the host is enough.
+    console.log(`  ${bold(looksSecret(s.name) ? '(a name that looks like an address or a token)' : s.name)} ${dim(looksSecret(s.url.replace(/^https?:\/\//i, '')) ? new URL(s.url).origin : s.url)}`);
     for (const j of s.journeys) {
       const extra = without(j.alerts, s.alerts);
       console.log(`    • ${j.name} ${dim(`every ${formatDuration(j.intervalMs)} · ${j.stages.length} stages${reminders(j)}`)}${extra.length ? `   (alerts ${s.alerts.length ? 'also ' : ''}to: ${readers(extra, lang)})` : ''}`);
@@ -728,7 +734,7 @@ async function cmdDemo(values: Values): Promise<number> {
   console.log(`${bold('JourneyGuard demo')} · ${demo.running} ${cyan(shop.url)}\n`);
   console.log(bold(demo.healthy));
   await engine.runAll();
-  console.log(`\n${bold(demo.broken(mode))}`);
+  console.log(`\n${bold((DEMO_FAULTS.has(mode) ? demo.broken : demo.changed)(mode))}`);
   shop.setMode(mode);
   await engine.runAll();
 

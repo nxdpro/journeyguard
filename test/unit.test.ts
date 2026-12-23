@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDangerousTarget, normalizeLabel, isCheckoutUpdate, orderRequestReason, type ClickTarget } from '../src/safety.js';
 import { detectFromHtml, findContactPath, hasContactForm, suggestJourneys } from '../src/detect.js';
-import { errorPageLabel } from '../src/presets/common.js';
+import { errorPageLabel, NO_PRODUCTS } from '../src/presets/common.js';
 import { localizeError } from '../src/i18n.js';
 import { label } from '../src/presets/options.js';
 import type { JourneyState } from '../src/store.js';
@@ -202,6 +202,28 @@ test('order requests are recognised on common platforms', () => {
   assert.equal(orderRequestReason('POST', 'https://s.example/wp-json/wc/store/v1/cart/add-item'), undefined);
 });
 
+test('a journey that stays "not tested" because the lists of the shop are empty: the message says that, and not to let the monitor through', () => {
+  const stages = [{ name: 'Products', status: 'not_tested' as const, durationMs: 1, steps: [], reason: NO_PRODUCTS }];
+  const run = { id: 'r', siteId: 's', siteName: 'Shop', siteUrl: 'https://s.example', journeyId: 'j', journeyName: 'Shop checkout', status: 'warning' as const, startedAt: '2026-12-22T10:00:00.000Z', durationMs: 1, attempts: 1, stages, hints: [] as RunResult['hints'], info: { platform: 'OpenCart' } } as RunResult;
+  run.hints = diagnose(run, 'en');
+  assert.deepEqual(run.hints.map((h) => h.id), ['no-products']);
+  const says = { en: [/^⚠️ Shop: “Shop checkout”: the lists of the shop are empty/, /nobody can buy.*productUrl/s, /Let the monitor through/], el: [/^⚠️ Shop: Διαδρομή «Shop checkout»: οι λίστες του καταστήματος είναι άδειες/, /κανείς δεν μπορεί να αγοράσει.*productUrl/s, /Επιτρέψτε στον έλεγχο/], es: [/^⚠️ Shop: «Shop checkout»: las listas de la tienda están vacías/, /nadie puede comprar.*productUrl/s, /Deja pasar/] } as const;
+  for (const lang of ['en', 'el', 'es'] as const) {
+    const { title, text } = buildMessage(run, 'untested', lang);
+    assert.match(title, says[lang][0]);
+    assert.match(text, says[lang][1]);
+    assert.doesNotMatch(text, says[lang][2]);
+  }
+});
+
+test('the places JourneyGuard asks a delivery for have their own names in Greek and Spanish', () => {
+  const text = 'The shop offers no delivery option to Athens 10563 (GR), so customers there cannot complete an order';
+  assert.match(localizeError(text, 'el'), /για Αθήνα 10563 \(GR\), οπότε/);
+  assert.match(localizeError(text, 'es'), /a Atenas 10563 \(GR\), así/);
+  // An address the owner wrote stays as it is.
+  assert.match(localizeError(text.replace('Athens 10563 (GR)', '3035 (CY)'), 'el'), /για 3035 \(CY\), οπότε/);
+});
+
 test('normalizeLabel strips accents, case and final sigma', () => {
   assert.equal(normalizeLabel('  ΟΛΟΚΛΉΡΩΣΗ   Παραγγελίας '), 'ολοκληρωση παραγγελιασ');
 });
@@ -217,6 +239,12 @@ test('error phrases only count on actual error pages', () => {
   assert.equal(errorPageLabel('menu '.repeat(400) + 'Fatal error: Uncaught TypeError', '', '', midPage), 'PHP fatal error');
   assert.equal(errorPageLabel('Το ιστότοπο αντιμετωπίζει τεχνικές δυσκολίες.', '', '', '<body id="error-page"><div class="wp-die-message">x</div>'), 'WordPress error page');
   // Quoting an error in an article escapes the markup.
+  // PHP warnings and nothing else are no page. Above a page that is there they are only ugly.
+  const warning = "Warning: mysqli::query(): (42000/1142): DELETE command denied to user 'shop'@'10.0.0.4' in /var/www/html/db/mysqli.php on line 25";
+  assert.equal(errorPageLabel(warning + warning, '', '', '<b>Warning</b>: mysqli::query()'), 'Database query error');
+  assert.equal(errorPageLabel('Deprecated: Function strftime() is deprecated in /var/www/html/x.php on line 7\n'), 'PHP warnings instead of the page');
+  assert.equal(errorPageLabel(`${warning}\nHome Shop Cart`), undefined);
+  assert.equal(errorPageLabel(warning, '', '', '<b>Warning</b>: x<div id="app"></div><script src="/app.js"></script>'), undefined);
   assert.equal(errorPageLabel('how to fix', 'Blog', 'Blog', '<p>&lt;b&gt;Fatal error&lt;/b&gt;: in x.php</p>'), undefined);
 });
 
@@ -451,6 +479,9 @@ test('a login-required checkout is explained in every language, and its reminder
     assert.deepEqual(run.hints.map((h) => h.id), ['login-required'], lang);
     assert.equal(run.hints[0]!.severity, 'info');
     assert.match(run.hints[0]!.detail, /WooCommerce ›/, lang);
+    // A membership plugin or a wrong page in the settings looks the same, so guest checkout is only one of the reasons.
+    assert.match(run.hints[0]!.detail, { en: /a membership plugin/, el: /plugin για μέλη/, es: /plugin de membresía/ }[lang], lang);
+    assert.doesNotMatch(run.hints[0]!.detail, /not a fault|δεν είναι βλάβη|no es una avería/, lang);
     const msg = buildMessage(run, 'untested', lang);
     titles.add(msg.title);
     assert.match(msg.title, /^ℹ️ Shop: /, lang);
@@ -458,8 +489,8 @@ test('a login-required checkout is explained in every language, and its reminder
     // R8: it says what was checked and what cannot be, never outright that nothing is broken, and it
     // tells a shop that does not require login to look at its checkout page.
     assert.doesNotMatch(msg.text, /Nothing is broken|Δεν υπάρχει βλάβη|No hay ninguna avería/, lang);
-    assert.match(msg.text, { en: /Checked on every run: the website, the products and the cart\. Not checked: the checkout form and the payment methods/, el: /Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και το καλάθι\. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής/, es: /Se comprueban en cada ejecución: la web, los productos y el carrito\. No se comprueban: el formulario del proceso de compra y los métodos de pago/ }[lang], lang);
-    assert.match(msg.text, { en: /If your shop does not require a login before checkout, open the checkout page in a private window/, el: /Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, ανοίξτε τη σελίδα του ταμείου σε παράθυρο ανώνυμης περιήγησης και ελέγξτε την:/, es: /Si tu tienda no exige iniciar sesión antes del proceso de compra, abre la página del proceso de compra/ }[lang], lang);
+    assert.match(msg.text, { en: /Checked on every run: the website, the products and adding to the cart\. Not checked: the checkout form and the payment methods/, el: /Ελέγχονται σε κάθε εκτέλεση: η ιστοσελίδα, τα προϊόντα και η προσθήκη στο καλάθι\. Δεν ελέγχονται: η φόρμα του ταμείου και οι τρόποι πληρωμής/, es: /Se comprueban en cada ejecución: la web, los productos y la adición al carrito\. No se comprueban: el formulario del proceso de compra y los métodos de pago/ }[lang], lang);
+    assert.match(msg.text, { en: /If your shop does not require a login before checkout, put a product in the cart in a private window, open the cart and the checkout,/, el: /Αν το κατάστημά σας δεν απαιτεί σύνδεση πριν από το ταμείο, βάλτε ένα προϊόν στο καλάθι σε παράθυρο ανώνυμης περιήγησης, ανοίξτε το καλάθι και το ταμείο/, es: /Si tu tienda no exige iniciar sesión antes del proceso de compra, añade un producto al carrito en una ventana privada, abre el carrito y el proceso de compra/ }[lang], lang);
     assert.match(msg.text, /JourneyGuard/, lang);
     // In Spanish "pago" is the Payment stage: the checkout is "proceso de compra" everywhere.
     const shown = [run.hints[0]!.title, run.hints[0]!.detail, msg.title, msg.text, localizeError(reason, lang)].join(' ');
@@ -602,9 +633,9 @@ test('rule table: stage names stored in another report language are dropped, not
 test('the closing message of a login shop says what was seen, in English, Greek and Spanish', () => {
   const run = shaped('login');
   const says = {
-    en: [/^✅ Shop: «.+»: the checkout page loads again and asks customers to log in$/, /JourneyGuard cannot test beyond the login\./, /working again|is back|as before/],
-    el: [/^✅ Shop: Διαδρομή «.+»: η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν$/, /Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση\./, /λειτουργεί ξανά|επανήλθε|όπως πριν/],
-    es: [/^✅ Shop: «.+»: la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión$/, /JourneyGuard no puede comprobar más allá del inicio de sesión\./, /vuelve a funcionar|ha vuelto|como antes/],
+    en: [/^✅ Shop: “.+”: the cart or the checkout page loads again and asks customers to log in$/, /JourneyGuard cannot test beyond the login\./, /working again|is back|as before/],
+    el: [/^✅ Shop: Διαδρομή «.+»: το καλάθι ή το ταμείο φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν$/, /Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση\./, /λειτουργεί ξανά|επανήλθε|όπως πριν/],
+    es: [/^✅ Shop: «.+»: el carrito o el proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión$/, /JourneyGuard no puede comprobar más allá del inicio de sesión\./, /vuelve a funcionar|ha vuelto|como antes/],
   };
   for (const lang of ['en', 'el', 'es'] as const) {
     const msg = buildMessage(run, 'recovery', lang, { loginBack: true, downForMs: 3_600_000 });
@@ -622,11 +653,11 @@ test('the closing message of a login shop says what was seen, in English, Greek 
 
 test('the notice that a checkout now asks for a login reads the same in English, Greek and Spanish', () => {
   const run = fakeRun({ status: 'warning', inconclusive: true, failedStage: undefined, evidence: undefined });
-  // What was seen comes first, then the two readings side by side: the owner's own change, or a broken page.
+  // What was seen comes first and is true for either page, then the two readings side by side: the owner's own change, or a broken page.
   const says = {
-    en: /^The checkout page now shows a guest a login requirement in place of the checkout form\..* Either you switched guest checkout off yourself: then nothing is wrong, .* Or you did not: then the checkout page may be broken, so open it in a private window and look at it now\.$/,
-    el: /^Η σελίδα του ταμείου δείχνει τώρα στον επισκέπτη απαίτηση σύνδεσης στη θέση της φόρμας του ταμείου\..* Είτε απενεργοποιήσατε εσείς την αγορά ως επισκέπτης: τότε δεν υπάρχει πρόβλημα, .* Είτε δεν την απενεργοποιήσατε: τότε η σελίδα του ταμείου μπορεί να έχει βλάβη, .* ελέγξτε την τώρα\.$/,
-    es: /^La página del proceso de compra pide ahora a un invitado que inicie sesión en lugar de mostrarle el formulario\..* O has desactivado tú la compra como invitado: entonces no pasa nada, .* O no la has desactivado: entonces puede que la página del proceso de compra esté averiada, así que ábrela en una ventana privada y revísala ahora\.$/,
+    en: /^The cart or the checkout page now asks a guest to log in\. .* Either you closed that page to guests yourself, in the settings of the shop or with a plugin: then nothing is wrong, .* Or you did not: then that page may be broken, .* open the cart and the checkout, and look at them now\.$/,
+    el: /^Το καλάθι ή η σελίδα του ταμείου ζητά τώρα από τον επισκέπτη να συνδεθεί\. .* Είτε κλείσατε εσείς αυτή τη σελίδα για τους επισκέπτες, από τις ρυθμίσεις του καταστήματος ή με κάποιο plugin: τότε δεν υπάρχει πρόβλημα, .* Είτε δεν την κλείσατε: τότε αυτή η σελίδα μπορεί να έχει βλάβη, .* ελέγξτε τα τώρα\.$/,
+    es: /^El carrito o la página del proceso de compra pide ahora a un invitado que inicie sesión\. .* O has cerrado tú esa página a los invitados, en los ajustes de la tienda o con un plugin: entonces no pasa nada, .* O no la has cerrado: entonces puede que esa página esté averiada, .* revísalos ahora\.$/,
   };
   const titles = new Set<string>();
   for (const lang of ['en', 'el', 'es'] as const) {
@@ -646,7 +677,7 @@ test('the notice that a checkout now asks for a login reads the same in English,
   // True whether the last checkout test passed or failed: no claim that a guest could reach the form.
   assert.doesNotMatch(buildMessage(run, 'login-started', 'en').text, /Until the last check|could reach/);
   // When the notice closes an open alert it says that no "working again" follows; otherwise it does not.
-  const closing = { en: /can no longer be confirmed as fixed.*No "working again" message will follow/s, el: /δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε.*Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά»/s, es: /ya no se puede confirmar como resuelto.*No habrá un mensaje de «vuelve a funcionar»/s };
+  const closing = { en: /can no longer be confirmed as fixed.*No "working again" message will follow/s, el: /Δεν μπορεί πλέον να επιβεβαιωθεί ότι διορθώθηκε.*Δεν θα ακολουθήσει μήνυμα «λειτουργεί ξανά»/s, es: /ya no se puede confirmar como resuelto.*No habrá un mensaje de «vuelve a funcionar»/s };
   for (const lang of ['en', 'el', 'es'] as const) {
     const msg = buildMessage(run, 'login-started', lang, { closesAlert: true });
     assert.match(msg.text, closing[lang], lang);

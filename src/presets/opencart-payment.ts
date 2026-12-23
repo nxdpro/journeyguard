@@ -1,7 +1,8 @@
 import type { Response } from 'playwright';
 import type { Step, StepContext } from '../types.js';
-import { NotTestedError, safeClick, StepError } from '../steps.js';
-import { chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, oneLine, UNKNOWN_CHECKOUT, unlocked, tick } from './common.js';
+import { assertNotKeptOut, NotTestedError, StepError } from '../steps.js';
+import { answerToClick, chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, oneLine, tick, UNKNOWN_CHECKOUT, unlocked } from './common.js';
+import { withoutAccount } from './options.js';
 
 /**
  * The Payment stage of the opencart preset with `fillCheckout: true`: a test guest types an address,
@@ -35,11 +36,12 @@ export async function panelsAtRest(ctx: StepContext): Promise<void> {
 /** Presses a button and hands back what the shop answered to the request it sends. */
 async function press(ctx: StepContext, button: string, route: RegExp): Promise<{ body: string; json?: Record<string, unknown> }> {
   await panelsAtRest(ctx);
-  const answered: Promise<Response | undefined> = ctx.page.waitForResponse((r) => route.test(r.url()), { timeout: ctx.timeoutMs }).catch(() => undefined);
-  await safeClick(ctx, ctx.page.locator(button), 'continue button', ctx.timeoutMs);
-  const response = await answered;
+  const response = await answerToClick(ctx, ctx.page.locator(button), 'continue button', (r) => route.test(r.url()));
   if (!response) throw new StepError(STOPPED);
-  if (response.status() >= 400) throw new StepError(`HTTP ${response.status()} on ${response.url()}`);
+  if (response.status() >= 400) {
+    await assertNotKeptOut(response);
+    throw new StepError(`HTTP ${response.status()} on ${response.url()}`);
+  }
   const body = await response.text().catch(() => '');
   try {
     const json = JSON.parse(body) as unknown;
@@ -98,13 +100,18 @@ async function fill(ctx: StepContext, area: string, guest: Record<string, string
 
 async function guestDetails(ctx: StepContext, guest: Record<string, string>): Promise<void> {
   const four = await isFour(ctx);
+  const asGuest = async () => {
+    if (!(await ctx.page.locator('#form-register input[name="account"][value="0"]').isChecked())) throw new NotTestedError(UNKNOWN_CHECKOUT);
+  };
   const area = four ? '#form-register' : '#collapse-payment-address';
   if (four) {
     // "Register" is chosen at first, and this button would then create an account.
     await tick(ctx, ctx.page.locator('#input-guest'));
-    if (!(await ctx.page.locator('#form-register input[name="account"][value="0"]').isChecked())) throw new NotTestedError(UNKNOWN_CHECKOUT);
+    await asGuest();
   }
   await fill(ctx, area, guest);
+  // Whatever was filled in, the button must not make a customer.
+  if (four) await asGuest();
   const { json } = await press(ctx, four ? '#button-register' : '#button-guest', /[?&]route=checkout\/(?:guest|register)(?:[./|]|%7C)save\b/i);
   if (!json) throw new StepError(STOPPED);
   const said = errorTexts(json.error);
@@ -167,7 +174,7 @@ async function paymentMethods(ctx: StepContext, expected: string[], pinned: bool
 }
 
 export function payAsGuest(own: Record<string, string>, expectPayments: string[], pinned: boolean): Step[] {
-  const guest = { ...DEFAULT_GUEST, ...own };
+  const guest = { ...DEFAULT_GUEST, ...withoutAccount('opencart', own) };
   return [
     { name: 'Test guest accepted', custom: (ctx) => guestDetails(ctx, guest) },
     { name: 'Delivery offered', custom: delivery },

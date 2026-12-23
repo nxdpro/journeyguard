@@ -95,8 +95,8 @@ describe('journey alerts follow one rule table', () => {
       assert.deepEqual(await t.play('login, login, +2d, login, login'), ['-', '-', 'untested', '-']);
       assert.match(t.sent[0]!.title, /only checked up to the checkout login/);
       assert.doesNotMatch(t.sent[0]!.text, /Nothing is broken/);
-      assert.match(t.sent[0]!.text, /Checked on every run: the website, the products and the cart\. Not checked: the checkout form and the payment methods/);
-      assert.match(t.sent[0]!.text, /If your shop does not require a login before checkout, open the checkout page/);
+      assert.match(t.sent[0]!.text, /Checked on every run: the website, the products and adding to the cart\. Not checked: the checkout form and the payment methods/);
+      assert.match(t.sent[0]!.text, /If your shop does not require a login before checkout, put a product in the cart in a private window, open the cart and the checkout/);
       assert.deepEqual(await t.play('fail:Products, login, +2d, login, login, +9d, login'), ['failure', 'recovery', '-', '-', '-']);
       // The period ends when a guest gets through; the next one starts with the notice, and has its own reminder.
       assert.deepEqual(await t.play('pass, login, +2d, login, login'), ['-', 'login-started', 'untested', '-']);
@@ -164,6 +164,7 @@ describe('journey alerts follow one rule table', () => {
         let toFix = -1; // the furthest stage that failed in it
         let toldAt = -1; // the earliest stage the owner was told about (R10)
         let lastTold = 0; // the last message about it (R9)
+        let outages = 1; // how many the open alert stands for by now
         let again: number | undefined; // R13: since when it fails again, while nobody was told about that
         let past = 0; // R11: how many such outages are over
         let pastToFix = -1;
@@ -194,8 +195,14 @@ describe('journey alerts follow one rule table', () => {
           // The first stage that did not work in this run. A slow stage works, so the model never looks at "~".
           const reached = what === 'pass' ? STAGES.length : what === 'login' ? CHECKOUT : STAGES.indexOf(at!);
 
+          const brokeBefore = again !== undefined;
           const expected: string[] = [];
           const called = new Set<string>();
+          /** R13: the new alert and the "working again" it replaces wait as one. */
+          const shareTheWait = () => {
+            const end = held.failure ?? held.recovery;
+            if (end !== undefined && (again !== undefined || brokeBefore)) held = { ...held, failure: held.failure ?? end, recovery: held.recovery ?? end };
+          };
           /** True when the message is sent now. */
           const say = (name: string): boolean => {
             const slot = SLOTS[name] ?? name;
@@ -222,12 +229,16 @@ describe('journey alerts follow one rule table', () => {
           const over = (stage: number) => (what === 'pass' || stage < reached ? 'recovery' : what === 'login' && (loginShop || !guestBought) ? 'login-back' : undefined);
           if (what === 'fail') {
             // R13: it was seen working since, and the message that says so waits for the morning.
-            if (quiet === 'send' && open && held.recovery !== undefined) again = time;
+            if (again === undefined && open && held.recovery !== undefined) {
+              [again, toFix] = [time, -1];
+              outages++;
+            }
+            shareTheWait();
             if (!failing) [since, toFix] = [time, -1];
             failing = true;
             toFix = Math.max(toFix, reached);
             if (again !== undefined) {
-              if (say('failure')) [since, toldAt, lastTold, again] = [again, reached, time, undefined];
+              if (say('failure')) [since, toldAt, lastTold, again, outages] = [again, reached, time, undefined, 1];
             } else if (!open) {
               open = say('failure'); // R1
               if (open) [toldAt, lastTold, past, pastToFix] = [reached, time, 0, -1];
@@ -237,6 +248,7 @@ describe('journey alerts follow one rule table', () => {
               if (say('reminder')) lastTold = time; // R9
             }
           } else {
+            shareTheWait();
             const how = failing ? over(toFix) : undefined;
             if (how) again = undefined;
             if (how && open) {
@@ -245,7 +257,7 @@ describe('journey alerts follow one rule table', () => {
               if (held.failure !== undefined) [past, pastToFix] = [past + 1, Math.max(pastToFix, toFix)];
               failing = false;
             }
-            if (past && over(pastToFix) && say('quiet-outage')) [past, pastToFix] = [0, -1]; // R11
+            if (past && !failing && over(pastToFix) && say('quiet-outage')) [past, pastToFix] = [0, -1]; // R11
             if (what === 'login') {
               if (loginShop || !guestBought) loginShop = true;
               else if (say(open && !how ? 'login-started closes' : 'login-started')) {
@@ -255,7 +267,7 @@ describe('journey alerts follow one rule table', () => {
                 untestedSince = time; // the day until the login reminder counts from the notice
                 // Seen fixed, and only its "working again" waits: that message closes it, not the notice.
                 const closes = open && !how;
-                if (closes || held.failure !== undefined) failing = false;
+                if (closes || (held.failure !== undefined && !open)) failing = false;
                 if (closes) [open, again] = [false, undefined];
               }
             }
@@ -285,7 +297,7 @@ describe('journey alerts follow one rule table', () => {
           }
           // Held messages this run did not call for: only those it could not judge keep waiting.
           const unknown: Record<string, boolean> = {
-            failure: past > 0 || (failing && !open),
+            failure: past > 0 || again !== undefined || (failing && !open),
             recovery: open && what !== 'fail',
             reminder: open && what !== 'fail',
             'login-started': !loginShop && what !== 'pass',
@@ -372,11 +384,11 @@ describe('journey alerts follow one rule table', () => {
     });
   });
 
-  test('login, fail:Checkout, login -> "the checkout page loads again and asks customers to log in", never "working again", "is back" or "as before" (en, el, es)', async () => {
+  test('login, fail:Checkout, login -> "the cart or the checkout page loads again and asks customers to log in", never "working again", "is back" or "as before" (en, el, es)', async () => {
     const says = {
-      en: [/«.+»: the checkout page loads again and asks customers to log in$/, /JourneyGuard cannot test beyond the login\./, /working again|is back|as before/],
-      el: [/η σελίδα του ταμείου φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν$/, /Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση\./, /λειτουργεί ξανά|επανήλθε|όπως πριν/],
-      es: [/la página del proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión$/, /JourneyGuard no puede comprobar más allá del inicio de sesión\./, /vuelve a funcionar|ha vuelto|como antes/],
+      en: [/“.+”: the cart or the checkout page loads again and asks customers to log in$/, /JourneyGuard cannot test beyond the login\./, /working again|is back|as before/],
+      el: [/το καλάθι ή το ταμείο φορτώνει ξανά και ζητά από τους πελάτες να συνδεθούν$/, /Το JourneyGuard δεν μπορεί να ελέγξει πέρα από τη σύνδεση\./, /λειτουργεί ξανά|επανήλθε|όπως πριν/],
+      es: [/el carrito o el proceso de compra vuelve a cargarse y pide a los clientes que inicien sesión$/, /JourneyGuard no puede comprobar más allá del inicio de sesión\./, /vuelve a funcionar|ha vuelto|como antes/],
     };
     await withTable(async (t) => {
       for (const lang of ['en', 'el', 'es'] as const) {
@@ -421,8 +433,8 @@ describe('journey alerts follow one rule table', () => {
       assert.deepEqual(await t.play('pass, login, login, +1d, login, login, +9d, login'), ['-', 'login-started', '-', 'untested', '-', '-']);
       const [notice, reminder] = t.sent;
       const body = notice!.text.split('\n\n')[1]!;
-      assert.match(body, /^The checkout page now shows a guest a login requirement in place of the checkout form\./, 'what was seen comes first');
-      assert.match(body, /Either you switched guest checkout off yourself: then nothing is wrong, .* Or you did not: then the checkout page may be broken, so open it in a private window and look at it now\.$/);
+      assert.match(body, /^The cart or the checkout page now asks a guest to log in\./, 'what was seen comes first');
+      assert.match(body, /Either you closed that page to guests yourself, in the settings of the shop or with a plugin: then nothing is wrong, .* Or you did not: then that page may be broken, .* look at them now\.$/);
       assert.match(reminder!.title, /only checked up to the checkout login/);
       // The day counts from the notice, also when the journey was "not tested" for other reasons before it.
       assert.deepEqual(await t.play('pass, blocked:Website, +2d, blocked:Website, login, login, +1d, login, login'), ['-', '-', 'untested', 'login-started', '-', 'untested', '-']);

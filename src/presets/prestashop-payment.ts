@@ -1,6 +1,9 @@
+import type { Response } from 'playwright';
 import type { Step, StepContext } from '../types.js';
 import { locate, NotTestedError, safeClick, StepError } from '../steps.js';
-import { assertNoErrorPage, chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, tick } from './common.js';
+import { tagPlace } from '../markup.js';
+import { assertFinished, assertNoErrorPage, chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, tick } from './common.js';
+import { withoutAccount } from './options.js';
 
 /**
  * The Payment stage of the prestashop preset with `createGuest: true`. PrestaShop puts the payment
@@ -71,14 +74,21 @@ async function assertComplete(ctx: StepContext, area: string): Promise<void> {
 
 /** Presses Continue and waits until the shop has opened another step. */
 async function nextStep(ctx: StepContext, step: string, button: string): Promise<void> {
+  // Each step is a page of its own, and the server can stop in the middle of every one of them.
+  let page: Response | undefined;
+  const note = (r: Response) => {
+    if (r.request().isNavigationRequest() && r.frame() === ctx.page.mainFrame() && r.status() === 200) page = r;
+  };
+  ctx.page.on('response', note);
   await safeClick(ctx, ctx.page.locator(`${step} ${button}`).first(), 'continue button', ctx.timeoutMs);
   const moved = await ctx.page
     .waitForFunction((s) => document.readyState !== 'loading' && !!document.querySelector('.js-current-step') && !document.querySelector(`${s}.js-current-step`), step, { timeout: ctx.timeoutMs })
     .then(() => true, () => false);
+  ctx.page.off('response', note);
   const status = ctx.lastStatus() ?? 200;
   if (status >= 400) throw new StepError(`HTTP ${status} on ${ctx.page.url()}`);
   await assertNoErrorPage(ctx);
-  if (moved) return;
+  if (moved) return assertFinished(ctx, page ?? null, tagPlace('section', (a) => !!a.id?.startsWith('checkout-')));
   const said = (await ctx.page.locator(REFUSED).allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (said.length) throw new NotTestedError(guestRefused(said.join(' ')));
   throw new StepError('The checkout does not go on after "Continue"');
@@ -86,7 +96,7 @@ async function nextStep(ctx: StepContext, step: string, button: string): Promise
 
 async function personalInformation(ctx: StepContext, guest: Record<string, string>): Promise<void> {
   const area = '#customer-form';
-  const { email, password: _never, ...rest } = guest;
+  const { email, ...rest } = guest;
   if (await isOnePage(ctx)) {
     // Fields that a module has added next to the email, before the shop reads them.
     await fill(ctx, `${ONE_PAGE} .js-opc-contact-section`, rest);
@@ -169,7 +179,7 @@ async function paymentMethods(ctx: StepContext, expected: string[], pinned: bool
 }
 
 export function paymentAsGuest(own: Record<string, string>, expectPayments: string[], pinned: boolean): Step[] {
-  const guest = { ...DEFAULT_GUEST, ...own };
+  const guest = { ...DEFAULT_GUEST, ...withoutAccount('prestashop', own) };
   return [
     { name: 'Test guest accepted', custom: (ctx) => personalInformation(ctx, guest) },
     { name: 'Test address accepted', custom: (ctx) => address(ctx, guest, own) },

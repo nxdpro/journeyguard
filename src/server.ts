@@ -22,6 +22,10 @@ export interface ServerDeps {
 const CLIENT_SCRIPT = `
 (function () {
   var app = document.getElementById('app');
+  var summary = document.getElementById('summary');
+  var noAnswer = document.getElementById('no-answer');
+  // Without the name and password that can stand in the address of this page: fetch refuses such an address.
+  var here = location.origin + location.pathname;
   function openIds() {
     return Array.prototype.map.call(app.querySelectorAll('details[open]'), function (d) {
       return d.closest('.journey').id + '|' + d.querySelector('summary').textContent;
@@ -29,20 +33,24 @@ const CLIENT_SCRIPT = `
   }
   function refresh() {
     var keep = openIds();
-    fetch('?partial=1', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (html) {
-      if (!html) return;
-      app.innerHTML = html;
+    fetch(here + '?partial=2', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (html) {
+      var parts = html.split('<!--sites-->');
+      // A login page of a proxy, for example: not our answer.
+      if (parts.length < 2) return Promise.reject();
+      noAnswer.hidden = true;
+      summary.innerHTML = parts[0];
+      app.innerHTML = parts[1];
       app.querySelectorAll('details').forEach(function (d) {
         var key = d.closest('.journey').id + '|' + d.querySelector('summary').textContent;
         if (keep.indexOf(key) >= 0) d.open = true;
       });
-    }).catch(function () {});
+    }).catch(function () { noAnswer.hidden = false; });
   }
   app.addEventListener('click', function (e) {
     var btn = e.target.closest('button[data-run]');
     if (!btn) return;
     var label = btn.textContent; btn.disabled = true; btn.textContent = btn.getAttribute('data-running');
-    fetch('api/run/' + btn.getAttribute('data-run'), { method: 'POST', credentials: 'same-origin', headers: { 'X-JourneyGuard-Action': 'run' } })
+    fetch(new URL('api/run/' + btn.getAttribute('data-run'), here), { method: 'POST', credentials: 'same-origin', headers: { 'X-JourneyGuard-Action': 'run' } })
       .then(function (r) {
         if (r.status === 409) { btn.textContent = btn.getAttribute('data-queued') || '…'; setTimeout(refresh, 5000); return; }
         refresh();
@@ -114,11 +122,14 @@ export function createServer(deps: ServerDeps): http.Server {
 
       if (req.method === 'GET' && url.pathname === '/') {
         const v = await views();
-        if (url.searchParams.has('partial')) return send(res, 200, renderApp(v));
+        const part = url.searchParams.get('partial');
+        if (part === '2') return send(res, 200, `${summaryPills(v, lang)}<!--sites-->${renderApp(v)}`);
+        // A page that is open since version 0.2 puts everything it gets where its list is.
+        if (part !== null) return send(res, 200, renderApp(v));
         const footer = settings.report.poweredBy
           ? `<footer class="foot">JourneyGuard v${VERSION} · <a href="https://github.com/nxdpro/journeyguard">GitHub</a> · <a href="report">${t(lang, 'downloadReport')}</a> · by <a href="https://www.nxdpro.com">NXDPRO</a></footer>`
           : `<footer class="foot"><a href="report">${t(lang, 'downloadReport')}</a></footer>`;
-        const body = `<div class="wrap"><header class="top"><div class="brand">${LOGO_SVG}<span>${brand}</span></div><span class="spacer"></span><div class="summary">${summaryPills(v, lang)}</div></header>${settings.safeMode ? '' : '<p class="pill s-failed">Safe mode is OFF: journeys may place real orders</p>'}<main id="app">${renderApp(v)}</main>${footer}</div>`;
+        const body = `<div class="wrap"><header class="top"><div class="brand">${LOGO_SVG}<span>${brand}</span></div><span class="spacer"></span><div class="summary" id="summary">${summaryPills(v, lang)}</div></header><p class="banner s-failed" id="no-answer" role="status" hidden>${t(lang, 'noAnswer')}</p>${settings.safeMode ? '' : `<p class="banner s-failed">${t(lang, 'safeModeOff')}</p>`}<main id="app">${renderApp(v)}</main>${footer}</div>`;
         return send(res, 200, page({ title: 'JourneyGuard', lang, body, script: CLIENT_SCRIPT }));
       }
 

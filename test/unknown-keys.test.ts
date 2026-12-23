@@ -68,7 +68,7 @@ describe('settings that JourneyGuard does not know', () => {
   test('a short word is not taken for another one, and a key that is an address is not repeated', () => {
     assert.match(warnings({ journey: { tags: {} } })!.join('|'), /tags: ignored, .*\(known: name, preset, /);
     const said = warnings({ journey: { 'https://hooks.slack.com/services/T0/B0/verysecrettoken': 1 } })!.join('|');
-    assert.match(said, /^sites\[0\]\.journeys\[0\]\.a key that looks like an address or a token: ignored/);
+    assert.match(said, /^sites\[0\]\.journeys\[0\]\.a key that looks like an address, a token or a password: ignored/);
     assert.doesNotMatch(said, /slack|secret/);
   });
 

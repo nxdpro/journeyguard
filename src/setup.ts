@@ -61,6 +61,7 @@ const T = {
     next: 'Next steps:',
     nextDocker: 'With Docker:   docker compose up -d   then open http://<server>:8080',
     nextNode: 'With Node.js:  journeyguard run   (one check now)   ·   journeyguard start   (keeps watching)',
+    nextTest: 'To see whether the emails arrive:  docker compose run --rm journeyguard test-alerts   (Node.js: journeyguard test-alerts)',
     hello: 'JourneyGuard is connected ✅ You will get a message here when a journey breaks or recovers.',
   },
   el: {
@@ -93,6 +94,7 @@ const T = {
     next: 'Επόμενα βήματα:',
     nextDocker: 'Με Docker:   docker compose up -d   και ανοίξτε το http://<διεύθυνση-του-server>:8080',
     nextNode: 'Με Node.js:  journeyguard run   (ένας έλεγχος τώρα)   ·   journeyguard start   (συνεχής παρακολούθηση)',
+    nextTest: 'Για να δείτε αν φτάνουν τα email:  docker compose run --rm journeyguard test-alerts   (Node.js: journeyguard test-alerts)',
     hello: 'Το JourneyGuard συνδέθηκε ✅ Εδώ θα λαμβάνετε μήνυμα όταν μια διαδρομή χαλάσει ή διορθωθεί.',
   },
   es: {
@@ -126,6 +128,7 @@ const T = {
     next: 'Siguientes pasos:',
     nextDocker: 'Con Docker:   docker compose up -d   y abre http://<servidor>:8080',
     nextNode: 'Con Node.js:  journeyguard run   (una comprobación ahora)   ·   journeyguard start   (sigue comprobando)',
+    nextTest: 'Para ver si llegan los correos:  docker compose run --rm journeyguard test-alerts   (Node.js: journeyguard test-alerts)',
   },
 };
 
@@ -341,7 +344,8 @@ export async function runSetup(opts: SetupOptions): Promise<SetupResult> {
     const env = await writeEnv(envFile, { JOURNEYGUARD_PASSWORD: randomBytes(12).toString('hex'), ...(alert?.env ?? {}) }, (m) => p?.say(m), t);
     p?.say(t.written(envFile));
     p?.say(t.password(env.JOURNEYGUARD_PASSWORD!));
-    p?.say(`\n${t.next}\n  ${t.nextDocker}\n  ${t.nextNode}`);
+    // The other channels have had their test message already.
+    p?.say(`\n${t.next}\n  ${t.nextDocker}\n  ${t.nextNode}${alert?.type === 'email' ? `\n  ${t.nextTest}` : ''}`);
     return { configFile: opts.configFile, envFile, url, detection, alert, password: env.JOURNEYGUARD_PASSWORD! };
   } finally {
     if (!opts.prompter) p?.close();

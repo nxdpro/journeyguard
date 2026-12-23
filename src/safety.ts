@@ -244,40 +244,92 @@ export function guardScript(): string {
 }
 
 /**
+ * A parameter of the address itself. Statistics and logs name the page the visitor is on, as a part of their
+ * own address (/collect?dl=https://shop.gr/?wc-ajax=checkout) or in what they send: those are no orders.
+ */
+const parameter = (source: string): RegExp => new RegExp(String.raw`^\w+ [^?\s]*\?(?:[^\s#]*&)?${source}`, 'i');
+
+/**
+ * Whether `then` comes after `first`. One expression for both would look for the end again from every
+ * beginning, and an address made of nothing but beginnings would keep the monitor busy.
+ */
+function follows(text: string, first: RegExp, then: RegExp): boolean {
+  const found = first.exec(text);
+  return !!found && then.test(text.slice(found.index + found[0].length));
+}
+
+/**
  * Network backstop: requests that complete an order or charge a card on common platforms.
  * Matched against "METHOD URL BODY" while safe mode is on, so even a button with an innocent label
  * ("Continue") cannot place an order. GET requests only read, except where `get` says otherwise:
  * PrestaShop and OpenCart place an order for a plain GET too, so opening a link is enough.
  */
-const ORDER_REQUESTS: { pattern: RegExp; label: string; get?: boolean }[] = [
-  { pattern: /[?&]wc-ajax=checkout\b/i, label: 'WooCommerce checkout' },
-  { pattern: /\/wp-json\/wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
-  { pattern: /[?&]rest_route=\/wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
-  { pattern: /admin-ajax\.php.*(?:^|[\s&])action=woocommerce_checkout\b/is, label: 'WooCommerce checkout' },
+const ORDER_REQUESTS: { pattern: { test(subject: string): boolean }; label: string; get?: boolean }[] = [
+  { pattern: parameter(String.raw`wc-ajax=checkout\b`), label: 'WooCommerce checkout' },
+  // Usually below /wp-json/, but a shop can give that another name.
+  { pattern: /^\w+ [^?\s]*\/wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
+  { pattern: /[?&]rest_route=\/?wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
+  { pattern: { test: (s) => follows(s, /admin-ajax\.php/i, /[?&\s]action=woocommerce_checkout\b/i) }, label: 'WooCommerce checkout' },
   { pattern: /SubmitForCompletion|SubmitForReceipt/, label: 'Shopify checkout' },
-  { pattern: /\/checkouts\/[^?\s]*\/(?:processing|complete)\b/i, label: 'Shopify checkout' },
-  { pattern: /[?&]route=checkout\/confirm/i, label: 'OpenCart checkout' },
+  { pattern: { test: (s) => follows(/^\w+ [^?\s]*/.exec(s)?.[0] ?? '', /\/checkouts\//i, /\/(?:processing|complete)\b/i) }, label: 'Shopify checkout' },
+  { pattern: parameter('route=checkout/confirm'), label: 'OpenCart checkout' },
   // OpenCart places its orders with GET requests. In version 3 this one writes the order into the shop
   // (in version 4 it is checkout/confirm.confirm, which the page also needs for the totals).
-  { pattern: /[?&]route=checkout\/confirm(?=[&#\s]|$)/i, label: 'OpenCart checkout', get: true },
+  { pattern: parameter(String.raw`route=checkout/confirm(?=/?(?:[&#\s]|$))`), label: 'OpenCart checkout', get: true },
   // Version 4 writes the order right after this one.
-  { pattern: /[?&]route=checkout\/payment_method[./|]save\b/i, label: 'OpenCart checkout' },
+  { pattern: parameter(String.raw`route=checkout/payment_method[./|]save\b`), label: 'OpenCart checkout' },
   // opencart/payment/cod.confirm, payment/cod/confirm, and the card gateways of version 3 that "send" or "process".
-  { pattern: /[?&]route=extension\/(?:[^/&\s]+\/)?payment\/[^&\s]*[./|](?:confirm|send|process)\b/i, label: 'OpenCart payment', get: true },
+  { pattern: parameter(String.raw`route=extension/(?:[^/&\s]+/)?payment/[^&\s]*[./|](?:confirm|send|process)\b`), label: 'OpenCart payment', get: true },
   // The address itself, not one that only names it as the page to come back to (/login?back=...).
   { pattern: /^\w+ [^?\s]*\/module\/[^/\s]+\/validation\b|[?&]controller=validation\b/i, label: 'PrestaShop payment', get: true },
   // The one-page checkout of PrestaShop 9.2, and the payment module PrestaShop makes itself.
   { pattern: /^\w+ [^?\s]*\/module\/ps_onepagecheckout\/opcsubmit\b|[?&]controller=opcsubmit\b/i, label: 'PrestaShop checkout', get: true },
-  { pattern: /^\w+ [^?\s]*\/module\/ps_checkout\/validate\b|[?&]module=ps_checkout&(?:[^\s#]*&)?controller=validate\b/i, label: 'PrestaShop payment', get: true },
+  { pattern: /^\w+ [^?\s]*\/module\/ps_checkout\/validate\b/i, label: 'PrestaShop payment', get: true },
+  { pattern: { test: (s) => s.split(/[\s#]/).some((part) => follows(part, /[?&]module=ps_checkout&/i, /(?:^|&)controller=validate\b/i)) }, label: 'PrestaShop payment', get: true },
   { pattern: /\/V1\/(?:guest-carts|carts)\/[^/\s]+\/payment-information\b/i, label: 'Magento order' },
   { pattern: /api\.stripe\.com\/v1\/payment_intents\/[^/\s]+\/confirm\b/i, label: 'Stripe payment' },
   { pattern: /paypal\.com\/v\d\/checkout\/orders\/[^/\s]+\/(?:capture|authorize)\b/i, label: 'PayPal payment' },
 ];
 
+/** Web servers refuse a longer address (Apache and nginx: 8 KB), and a page can make one of many megabytes. */
+export const LONGEST_ADDRESS = 16_000;
+
+/**
+ * An address as the shop will read it: %61 is an "a". The signs that divide an address stay as they were
+ * sent, so that an address inside another one (/login?back=...) is not taken apart. Shops also overlook a
+ * slash too many and a space before a name, WooCommerce one before its wc-ajax, and OpenCart drops every
+ * sign from a route that has no place there.
+ */
+function readable(url: string): string {
+  return url
+    .slice(0, LONGEST_ADDRESS)
+    .replace(/%([2-7][0-9a-f])/gi, (sent, hex: string) => {
+      const sign = String.fromCharCode(parseInt(hex, 16));
+      return /[\w./|~!@$()*,:;[\]-]/.test(sign) ? sign : sent;
+    })
+    .replace(/\/{2,}/g, '/')
+    .replace(/([?&])(?:%20|\+)+/g, '$1')
+    .replace(/([?&]wc-ajax=)(?:%20|%[01][0-9a-f]|\+)+/gi, '$1')
+    .replace(/([?&]route=)([^&#\s]*)/g, (_, name: string, value: string) => name + value.replace(/%[0-9a-f]{2}|[^\w/.|]/gi, '').replace(/^\//, ''));
+}
+
+/**
+ * WooCommerce can be sent several requests in one, each with its own address, and so can WordPress itself:
+ * {"requests":[{"path":"/wc/store/v1/checkout",...}]}. The list can also stand in the address.
+ */
+function isOrderInBatch(address: string, body: string): boolean {
+  if (!/\/(?:wc\/store(?:\/v\d+)?\/batch|batch\/v1)\b/i.test(address)) return false;
+  // Every letter of a path can be written as \u0063 or %63.
+  const sent = body.replace(/\\\//g, '/').replace(/(?:\\u00|%)([2-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  return /\/wc\/store(?:\/v\d+)?\/checkout\b/i.test(`${address} ${sent}`);
+}
+
 export function orderRequestReason(method: string, url: string, body = ''): string | undefined {
   if (/^(HEAD|OPTIONS)$/i.test(method)) return undefined;
   const reads = /^GET$/i.test(method);
-  const subject = `${method} ${url.replace(/%2F/gi, '/').replace(/%7C/gi, '|')} ${body.slice(0, 4_000)}`;
+  const address = readable(url);
+  if (!reads && isOrderInBatch(address, body)) return 'WooCommerce checkout';
+  const subject = `${method} ${address} ${body.slice(0, 4_000)}`;
   return ORDER_REQUESTS.find((r) => (!reads || r.get) && r.pattern.test(subject))?.label;
 }
 

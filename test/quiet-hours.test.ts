@@ -304,12 +304,16 @@ describe('reminders, "it got worse" and quiet hours', () => {
     }, NIGHT);
   });
 
-  test('R3 held: @22:00 fail, @01:00 pass, @08:00 pass -> "working again" at 08:00 with the 3 hours it lasted; broken again at 04:00 -> no "working again", the same outage goes on', async () => {
+  test('R3 held: @22:00 fail, @01:00 pass, @08:00 pass -> "working again" at 08:00 with the 3 hours it lasted; broken again at 04:00 -> a new failure alert at 08:00 that names both; repaired again by then -> one "working again"', async () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, pass, @08:00, pass'), ['failure', '-', '-', 'recovery']);
       assert.match(t.sent[1]!.text, /Downtime: 3 hours$/m);
-      assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, @04:00, fail:Checkout, @08:00, fail:Checkout, @22:00, fail:Checkout, pass'), ['failure', '-', '-', '-', 'reminder', 'recovery']);
-      assert.match(t.sent.at(-1)!.text, /Downtime: 1 day$/m);
+      assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, @04:00, fail:Payment, @08:00, fail:Payment, @20:00, fail:Payment, @22:00, pass'), ['failure', '-', '-', 'failure', '-', 'recovery']);
+      assert.match(t.sent.at(-2)!.text, /Not working since [^\n]*04:00 EET\.\n[^\n]*did not work from [^\n]*22:00 EET to [^\n]*01:00 EET\. That was over before this new problem began\./);
+      assert.match(t.sent.at(-1)!.text, /Downtime: 18 hours$/m);
+      assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, @04:00, fail:Payment, @05:00, pass, @08:00, pass, pass'), ['failure', '-', '-', '-', 'recovery', '-']);
+      // The check at 08:00 cannot tell: the alert has waited for one night and does not wait for a second one.
+      assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, @04:00, fail:Payment, @08:00, blocked:Website, @02:00, fail:Payment, pass'), ['failure', '-', '-', '-', 'failure', '-']);
     }, NIGHT);
   });
 
@@ -359,7 +363,7 @@ describe('reminders, "it got worse" and quiet hours', () => {
 
   test('R11: @02:00 fail, @03:00 pass, @08:00 pass -> one message with the times; it opens and closes nothing (en, el, es)', async () => {
     const says = {
-      en: /^✅ Demo: «Shop checkout \(WooCommerce\)» did not work from 02:00 to 03:00, during your quiet hours\. It works now\.$/,
+      en: /^✅ Demo: “Shop checkout \(WooCommerce\)” did not work from 02:00 to 03:00, during your quiet hours\. It works now\.$/,
       el: /^✅ Demo: Η διαδρομή «.+» δεν λειτουργούσε από 02:00 έως 03:00, μέσα στις ώρες ησυχίας σας\. Τώρα λειτουργεί\.$/,
       es: /^✅ Demo: «.+» no funcionó de 02:00 a 03:00, durante tus horas de silencio\. Ahora funciona\.$/,
     };
@@ -429,14 +433,14 @@ describe('reminders, "it got worse" and quiet hours', () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('@02:00, fail:Checkout, pass, @06:00, fail:Checkout, @08:00, fail:Checkout, pass'), ['-', '-', '-', 'failure', 'recovery']);
       assert.match(t.sent[0]!.text, /Not working since 2 Mar 2026, 06:00 EET\./);
-      assert.match(t.sent[0]!.text, /«Shop checkout \(WooCommerce\)» did not work from 02:00 to 02:15, during your quiet hours\. After that it worked again, until this new problem\.$/m);
+      assert.match(t.sent[0]!.text, /“Shop checkout \(WooCommerce\)” did not work from 02:00 to 02:15, during your quiet hours\. That was over before this new problem began\.$/m);
       assert.doesNotMatch(t.sent[0]!.text, /works now|not told at the time/);
       assert.deepEqual(t.sent.map((m) => m.quietOutage), [undefined, undefined], 'a failure is not about an outage that is over');
       // The message about the night could not be sent, and the journey breaks again later that day.
       for (const morning of ['hook:down, @08:00, pass, hook:up', '@08:00, blocked:Website']) {
         await t.reset();
         assert.deepEqual(await t.play(`@02:00, fail:Payment, @03:00, pass, ${morning}, @09:00, fail:Payment, pass`), ['-', '-', '-', 'failure', 'recovery']);
-        assert.match(t.sent.at(-2)!.text, /did not work from 02:00 to 03:00, during your quiet hours\. After that/m);
+        assert.match(t.sent.at(-2)!.text, /did not work from 02:00 to 03:00, during your quiet hours\. That was over/m);
       }
     }, NIGHT);
   });
@@ -458,7 +462,7 @@ describe('reminders, "it got worse" and quiet hours', () => {
   test('R11 on a shop that asks for a login: it says what was seen, not that the shop works', async () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('login, @02:00, fail:Checkout, login, @08:00, login'), ['-', '-', '-', 'quiet-outage']);
-      assert.match(t.sent[0]!.title, /during your quiet hours\. The checkout page now loads again and asks customers to log in\.$/);
+      assert.match(t.sent[0]!.title, /during your quiet hours\. The cart or the checkout page now loads again and asks customers to log in\.$/);
       assert.doesNotMatch(t.sent[0]!.text, /works now|working again/);
       assert.match(t.sent[0]!.text, /JourneyGuard cannot test beyond the login\./);
     }, NIGHT);
@@ -492,7 +496,7 @@ describe('reminders, "it got worse" and quiet hours', () => {
       // A second outage while the first is still untold: its alert tells about both, and has waited long enough.
       await t.reset();
       assert.deepEqual(await t.play(NIGHTS('fail:Payment', 'hook:down', 'pass', 'hook:up', 'fail:Payment', 'pass')), ['-', '-', 'failure', '-']);
-      assert.match(t.sent.at(-1)!.text, /did not work from \d+ Mar 2026, 03:00 EET to \d+ Mar 2026, 03:00 EET\. After that it worked again, until this new problem\.$/m);
+      assert.match(t.sent.at(-1)!.text, /did not work from \d+ Mar 2026, 03:00 EET to \d+ Mar 2026, 03:00 EET\. That was over before this new problem began\.$/m);
       // Also when quiet hours ended in between with a check that could not tell.
       await t.reset();
       assert.deepEqual(await t.play('@02:00, fail:Payment, @08:00, blocked:Website, @23:00, fail:Payment'), ['-', '-', 'failure']);
@@ -525,7 +529,7 @@ describe('reminders, "it got worse" and quiet hours', () => {
       await t.reset();
       assert.deepEqual(await t.play('@12:00, fail:Payment, @02:00, fail:Cart, @08:00, fail:Payment, @02:00, fail:Cart'), ['failure', '-', '-', '-']);
       await t.reset();
-      assert.deepEqual(await t.play('@12:00, fail:Payment, @02:00, pass, @08:00, fail:Payment, @02:00, pass'), ['failure', '-', '-', '-']);
+      assert.deepEqual(await t.play('@12:00, fail:Payment, @02:00, pass, @08:00, fail:Payment, @02:00, pass'), ['failure', '-', 'failure', '-']);
       await t.reset();
       assert.deepEqual(await t.play('@12:00, pass, pass, pass, @02:00, no-card, no-card, @08:00, pass, @02:00, no-card, no-card'), ['-', '-', '-', '-', '-', '-', '-', '-']);
     }, NIGHT);
@@ -559,13 +563,87 @@ describe('reminders, "it got worse" and quiet hours', () => {
   test('R13, failures: send: @02:00 fail, pass, fail -> a second alert at once that names the first outage; its own "working again", with its own downtime, at 08:00', async () => {
     await withTable(async (t) => {
       assert.deepEqual(await t.play('@02:00, fail:Payment, @03:10, pass, @04:00, fail:Checkout, fail:Checkout, fail:Website'), ['failure', '-', 'failure', '-', 'worse']);
-      assert.match(t.sent[1]!.text, /did not work from 02:00 to 03:10, during your quiet hours\. After that it worked again, until this new problem\./);
+      assert.match(t.sent[1]!.text, /did not work from 02:00 to 03:10, during your quiet hours\. That was over before this new problem began\./);
       assert.doesNotMatch(t.sent[1]!.text, /Not working since/);
       assert.deepEqual(await t.play('@06:00, pass, @08:00, pass, pass'), ['-', 'recovery', '-']);
       assert.match(t.sent.at(-1)!.text, /Downtime: 2 hours$/m);
       // The reminder counts from the second alert, and a fault that begins right when quiet hours end is new too.
       assert.deepEqual(await t.play('@02:00, fail:Payment, pass, @08:00, fail:Payment, @02:00, fail:Payment, @08:00, fail:Payment'), ['failure', '-', 'failure', '-', 'reminder']);
     }, NIGHT_BUT_FAILURES);
+  });
+
+  test('R13: once the second alert was sent, the stage of the second outage is the one to see fixed; for a shop that asks for a login the first one is not said to have "worked again"', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@01:00, fail:Payment, @02:00, pass, @03:00, fail:Website, @08:00, blocked:Checkout'), ['failure', '-', 'failure', 'recovery']);
+      await t.reset();
+      assert.deepEqual(await t.play('@01:00, login, fail:Checkout, @02:00, login, @03:00, fail:Checkout'), ['-', 'failure', '-', 'failure']);
+      assert.match(t.sent.at(-1)!.text, /did not work from 01:15 to 02:00, during your quiet hours\. That was over before this new problem began\./);
+      assert.doesNotMatch(t.sent.at(-1)!.text, /worked again/);
+    }, NIGHT_BUT_FAILURES);
+  });
+
+  test('R13: only the second outage has to be seen fixed, at the furthest stage it failed at, also before anybody was told about it; its time counts from its own start', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@22:00, fail:Checkout, @01:00, pass, @03:00, fail:Payment, @08:00, fail:Website, blocked:Checkout, pass'), ['failure', '-', '-', 'failure', '-', 'recovery']);
+      await t.reset();
+      assert.deepEqual(await t.play('@22:00, fail:Payment, @01:00, pass, @03:00, fail:Website, @08:00, blocked:Checkout, @10:00, fail:Website'), ['failure', '-', '-', 'recovery', 'failure']);
+      assert.doesNotMatch(t.sent.at(-1)!.text, /Not working since|did not work from/);
+    }, NIGHT);
+  });
+
+  test('R13: three outages in a night are counted; a journey that is only checked at night, broken one night and fine the next, is told every second night', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@22:00, fail:Payment, @23:30, pass, @00:30, fail:Payment, @01:00, pass, @02:00, fail:Website, @08:00, fail:Website'), ['failure', '-', '-', '-', '-', 'failure']);
+      assert.match(t.sent.at(-1)!.text, /Not working since [^\n]*02:00 EET\.\n[^\n]*stopped working 2 times between [^\n]*22:00 EET and [^\n]*01:00 EET\. That was over/);
+      await t.reset();
+      assert.deepEqual(await t.play('@12:00, fail:Payment, @03:00, pass, @03:00, fail:Payment, @03:00, pass, @03:00, fail:Payment'), ['failure', '-', 'failure', '-', 'failure']);
+    }, NIGHT);
+  });
+
+  test('R13: the check at the end of quiet hours still comes when the second outage was first seen by a check that may not send anything (--no-alerts)', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@22:00, fail:Payment, @01:00, pass, alerts:off, @03:00, fail:Payment'), ['failure', '-', '-']);
+      assert.equal(again(await t.state()), '2026-03-02T06:00:00.000Z');
+      assert.deepEqual(await t.play('alerts:on, @08:00, fail:Payment'), ['failure']);
+    }, NIGHT);
+  });
+
+  test('R11: "it works now" is not said of an outage that is over while a later one goes on', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@02:00, fail:Website, @03:00, pass, @04:00, fail:Payment, @08:00, blocked:Checkout, fail:Payment'), ['-', '-', '-', '-', 'failure']);
+      assert.match(t.sent[0]!.text, /Not working since [^\n]*04:00 EET\.\n[^\n]*did not work from 02:00 to 03:00, during your quiet hours\./);
+      await t.reset();
+      assert.deepEqual(await t.play('@02:00, fail:Website, @03:00, pass, @04:00, fail:Payment, @08:00, blocked:Checkout, pass'), ['-', '-', '-', '-', 'quiet-outage']);
+      assert.match(t.sent.at(-1)!.title, /stopped working 2 times between [^\n]*02:00 EET and [^\n]*08:15 EET\. It works now\./);
+    }, NIGHT);
+  });
+
+  test('R13: outages are counted from the last alert or the last "working again", not from the night before', async () => {
+    await withTable(async (t) => {
+      const night = '@22:00, fail:Payment, @01:00, pass, @03:00, fail:Payment, @08:00, fail:Payment';
+      assert.deepEqual(await t.play(`${night}, @01:00, pass, @03:00, fail:Payment, @08:00, fail:Payment`), ['failure', '-', '-', 'failure', '-', '-', 'failure']);
+      assert.match(t.sent.at(-1)!.text, /did not work from [^\n]*03:00 EET to [^\n]*01:00 EET\. That was over/);
+      await t.reset();
+      assert.deepEqual(await t.play(`@22:00, fail:Payment, @01:00, pass, @03:00, fail:Payment, @04:00, pass, @08:00, pass, ${night}`), ['failure', '-', '-', '-', 'recovery', 'failure', '-', '-', 'failure']);
+      assert.match(t.sent.at(-1)!.text, /did not work from [^\n]*22:00 EET to [^\n]*01:00 EET\. That was over/);
+    }, NIGHT);
+  });
+
+  test('R6, R11: website down and back, then the payment fails, then the checkout asks for a login -> the notice; what was held says that the page loads again, never "it works now"', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@10:00, pass, @02:00, fail:Website, @03:00, pass, @04:00, fail:Payment, @08:00, login, login'), ['-', '-', '-', '-', 'login-started', 'quiet-outage']);
+      assert.match(t.sent.at(-1)!.title, /did not work from [^\n]* The cart or the checkout page now loads again and asks customers to log in\.$/);
+      assert.doesNotMatch(t.sent.at(-1)!.title, /works now/);
+    }, NIGHT);
+  });
+
+  test('an outage nobody was told about, and the report language changes: a check that gets past the stage of a later failure proves no repair', async () => {
+    await withTable(async (t) => {
+      assert.deepEqual(await t.play('@02:00, fail:Payment'), ['-']);
+      t.language('el');
+      assert.deepEqual(await t.play('@04:00, fail:Website, @08:00, blocked:Checkout, fail:Payment'), ['-', '-', 'failure']);
+      assert.match(t.sent.at(-1)!.text, /02:00/);
+    }, NIGHT);
   });
 
   test('R13: a check that could not test the journey in between proves no repair; a second alert that no channel accepted is due again; when that outage is over too, "working again" closes both in the morning', async () => {
@@ -604,13 +682,17 @@ describe('the check at the end of quiet hours', () => {
       status: 'passed', startedAt: iso(startedAt), durationMs: 1, attempts: 1, stages: [], hints: [], info: {}, monitorError,
     };
   };
-  async function withEngine(body: (e: { engine: Engine; config: Config; events: string[]; clock: { now: number } }) => Promise<void>, settings: object = NIGHT): Promise<void> {
+  /** `channel`: what the one channel answers, and what happens elsewhere while it does. */
+  async function withEngine(body: (e: { engine: Engine; config: Config; events: string[]; clock: { now: number }; channel: { code: number; meanwhile?: () => Promise<void> } }) => Promise<void>, settings: object = NIGHT): Promise<void> {
     const events: string[] = [];
+    const channel: { code: number; meanwhile?: () => Promise<void> } = { code: 200 };
     const hook = http.createServer((req, res) => {
       let data = '';
       req.on('data', (c) => (data += c));
-      req.on('end', () => {
-        events.push(JSON.parse(data).event);
+      req.on('end', async () => {
+        await channel.meanwhile?.();
+        res.statusCode = channel.code;
+        if (channel.code === 200) events.push(JSON.parse(data).event);
         res.end('ok');
       });
     });
@@ -623,7 +705,7 @@ describe('the check at the end of quiet hours', () => {
         alerts: [{ type: 'webhook', url: `http://127.0.0.1:${port}/` }],
         sites: [{ name: 'Demo', url: 'http://127.0.0.1:9/', journeys: [{ preset: 'contact-form' }] }],
       });
-      await body({ engine: new Engine(config, resolveSites(config), {}, { save: true, alert: true, now: () => clock.now }), config, events, clock });
+      await body({ engine: new Engine(config, resolveSites(config), {}, { save: true, alert: true, now: () => clock.now }), config, events, clock, channel });
     } finally {
       hook.close();
       await rm(dir, { recursive: true, force: true });
@@ -732,7 +814,7 @@ describe('the check at the end of quiet hours', () => {
       const views = await buildViews(engine.sites, engine.store);
       const pages = [renderJourney(views[0]!, { lang: 'el' } as Parameters<typeof renderJourney>[1]), await renderReport(views, config.settings, () => '')];
       for (const html of pages) {
-        assert.match(html, / 20\d\d, \d\d:\d\d[<"]/);
+        assert.match(html, / 20\d\d, \d\d:\d\d [A-Z][\w+:]*[<"]/);
         assert.doesNotMatch(html, /[πμ]\.μ\./);
       }
     });
@@ -816,6 +898,48 @@ describe('the check at the end of quiet hours', () => {
       await fine();
       await fine();
       assert.deepEqual(events, ['monitor', 'monitor-recovered']);
+    });
+  });
+
+  test('"checking again" that no channel accepted is due again after the next check, at any hour', async () => {
+    await withEngine(async ({ engine, config, events, clock, channel }) => {
+      clock.now = at('2026-12-16T12:00:00Z');
+      for (let i = 0; i < 3; i++) await track(engine, run(config, clock.now, 'no browser'));
+      channel.code = 503;
+      await track(engine, run(config, clock.now));
+      assert.deepEqual(events, ['monitor']);
+      channel.code = 200;
+      await track(engine, run(config, clock.now));
+      await track(engine, run(config, clock.now));
+      assert.deepEqual(events, ['monitor', 'monitor-recovered']);
+    });
+  });
+
+  test('what another process records while a message is being sent is kept', async () => {
+    await withEngine(async ({ engine, config, events, clock, channel }) => {
+      clock.now = at('2026-12-16T12:00:00Z');
+      const site = engine.sites[0]!;
+      const other = { status: 'passed', since: iso(clock.now), lastRunAt: iso(clock.now), lastRunId: 'o', alerted: 'recovery' } as JourneyState;
+      channel.meanwhile = async () => engine.store.writeState({ ...(await engine.store.readState()), 'client-b/shop': other });
+      const failed: RunResult = { ...run(config, clock.now), status: 'failed', failedStage: 'Form', stages: [{ name: 'Form', status: 'failed', durationMs: 1, steps: [] }] };
+      await (engine as unknown as { record: (s: typeof site, j: (typeof site.journeys)[0], r: RunResult) => Promise<void> }).record(site, site.journeys[0]!, failed);
+      const state = await engine.store.readState();
+      assert.deepEqual(events, ['failure']);
+      assert.deepEqual(state['client-b/shop'], other);
+      assert.equal(state[stateKey(site.id, site.journeys[0]!.id)]!.alerted, 'failure');
+    });
+  });
+
+  test('state.json is gone when it is read again before writing: what was read before is kept', async () => {
+    await withEngine(async ({ engine, config, clock, channel }) => {
+      clock.now = at('2026-12-16T12:00:00Z');
+      const site = engine.sites[0]!;
+      const other = { status: 'passed', since: iso(clock.now), lastRunAt: iso(clock.now), lastRunId: 'o' } as JourneyState;
+      await engine.store.writeState({ 'client-b/shop': other });
+      channel.meanwhile = () => rm(path.join(config.settings.dataDir, 'state.json'));
+      const failed: RunResult = { ...run(config, clock.now), status: 'failed', failedStage: 'Form', stages: [{ name: 'Form', status: 'failed', durationMs: 1, steps: [] }] };
+      await (engine as unknown as { record: (s: typeof site, j: (typeof site.journeys)[0], r: RunResult) => Promise<void> }).record(site, site.journeys[0]!, failed);
+      assert.deepEqual((await engine.store.readState())['client-b/shop'], other);
     });
   });
 

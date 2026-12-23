@@ -7,8 +7,8 @@ export function parseDuration(value: string | number, field = 'duration'): numbe
     if (!Number.isFinite(value) || value < 0) throw new Error(`Invalid ${field}: ${value}`);
     return value;
   }
-  const match = DURATION_RE.exec(value.trim());
-  if (!match) throw new Error(`Invalid ${field}: "${value}" (use e.g. 30s, 15m, 24h)`);
+  const match = typeof value === 'string' ? DURATION_RE.exec(value.trim()) : null;
+  if (!match) throw new Error(`Invalid ${field}: ${quoted(value)} (use e.g. 30s, 15m, 24h)`);
   const unit = (match[2] ?? 'ms').toLowerCase();
   return Math.round(Number(match[1]) * (UNIT_MS[unit] ?? 1));
 }
@@ -28,8 +28,32 @@ const GREEK_MAP: Record<string, string> = {
   ψ: 'ps', ω: 'o', ώ: 'o',
 };
 
-/** A value from the configuration file, for repeating it in a message. A list or a block stands there by mistake. */
-export const asText = (value: unknown): string => (typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
+/**
+ * An address, a login or a token, as opposed to a name a person would give: for text that was written where a
+ * name belongs, and that must then not be repeated.
+ */
+export function looksSecret(text: string): boolean {
+  return (
+    /:\/\/|\S:\S+@\S/.test(text) || // any address, or user:password@host
+    /^\s*(bot)?\d{3,}:[\w-]{8,}\s*$/i.test(text) || // a Telegram token
+    /[0-9a-f-]{32,}/i.test(text) ||
+    (text.match(/[A-Za-z0-9]{20,}/g) ?? []).some((run) => /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run))
+  );
+}
+
+/**
+ * A value from the configuration file in quotation marks, for repeating it in a message, or undefined when it
+ * may be a secret that got into the wrong place: a password is one word that mixes capitals, small letters
+ * and digits, and not only at its end ("ClientA2024" is a name). The same for a list or a block, because
+ * anything can stand in it.
+ */
+export function repeated(value: unknown): string | undefined {
+  const text = String(value).trim();
+  const isPassword = /^\S{8,}$/.test(text) && /\p{Ll}/u.test(text) && /\p{Lu}/u.test(text) && /\d\p{L}/u.test(text);
+  return (typeof value === 'object' && value !== null) || isPassword || looksSecret(text) ? undefined : `"${truncate(text, 80)}"`;
+}
+/** The same for the middle of a sentence. */
+export const quoted = (value: unknown): string => repeated(value) ?? 'this value';
 
 /** URL/file-safe identifier. Transliterates Greek so "Κατάστημα" becomes "katastima". */
 export function slugify(input: string): string {
@@ -105,12 +129,30 @@ export function resolveUrl(base: string, target: string): string {
   return new URL(target, root).toString();
 }
 
+/** The same host. "www." in front makes no difference: the usual www redirect stays on the same site. */
+export function sameHost(a: string, b: string): boolean {
+  if (!URL.canParse(a) || !URL.canParse(b)) return false;
+  const [x, y] = [a, b].map((url) => new URL(url).hostname.replace(/^www\./, ''));
+  return x !== '' && x === y;
+}
+
 export function originOf(url: string): string {
   return new URL(url).origin;
 }
 
 export function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  // Never half of a character that takes two places (an emoji): chat services refuse such a text.
+  return text.length > max ? `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text;
+}
+
+/**
+ * A text of the shop without what nobody can see but what changes the text around it: control characters
+ * (colours and commands for a terminal) and the marks that turn the direction of writing. Line breaks and
+ * tabs become spaces unless `lines` keeps them.
+ */
+export function clean(text: string, lines = false): string {
+  const plain = text.replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/\r\n?/g, '\n');
+  return (lines ? plain : plain.replace(/[\n\t\u2028\u2029]/g, ' ')).replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, '');
 }
 
 export function escapeHtml(value: unknown): string {
@@ -128,7 +170,7 @@ export function redact(text: string): string {
     .replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, 'bot***')
     .replace(/(webhooks\/\d+\/)[A-Za-z0-9_-]+/g, '$1***')
     .replace(/(hooks\.slack\.com\/services\/)[^\s"']+/g, '$1***')
-    .replace(/(smtps?:\/\/[^:\s]+:)[^@\s]+@/g, '$1***@');
+    .replace(/(smtps?:\/\/[^:\s]{1,300}:)[^@\s]{1,300}@/g, '$1***@');
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -150,4 +192,12 @@ export function closest(word: string, known: readonly string[]): string | undefi
   const plain = (s: string) => s.toLowerCase().replace(/[-_\s]/g, '');
   const best = known.map((k) => ({ k, n: typos(plain(word), plain(k)) })).sort((x, y) => x.n - y.n)[0];
   return best && best.n <= (Math.min(word.length, best.k.length) > 5 ? 2 : 1) ? best.k : undefined;
+}
+
+/** localhost, private address ranges and names that never leave a local network (a Docker service, *.test, *.local). */
+export function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || /^(127|10)\.\d+\.\d+\.\d+$/.test(h) || /^192\.168\.\d+\.\d+$/.test(h) || /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(h)) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(h)) return true;
+  return !h.includes(':') && (!h.includes('.') || /\.(localhost|local|test|internal|lan|home\.arpa)$/.test(h));
 }

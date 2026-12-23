@@ -85,6 +85,10 @@ header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 24px;
   padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
 }
 .pill::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+a.pill { text-decoration: none; }
+a.pill:hover { text-decoration: underline; }
+.banner { margin: 0 0 16px; padding: 10px 14px; border-radius: var(--radius); font-size: 14px; font-weight: 600; }
+[hidden] { display: none !important; }
 .s-passed { color: var(--ok); background: var(--ok-bg); }
 .s-failed { color: var(--fail); background: var(--fail-bg); }
 .s-warning { color: var(--warn); background: var(--warn-bg); }
@@ -94,7 +98,7 @@ header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 24px;
 .site-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .site-head h2 { margin: 0; font-size: 17px; }
 .site-note { flex-basis: 100%; margin: 0; }
-.journey { padding: 16px 18px; border-bottom: 1px solid var(--border); }
+.journey { padding: 16px 18px; border-bottom: 1px solid var(--border); scroll-margin-top: 12px; }
 .journey:last-child { border-bottom: 0; }
 .journey-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .journey-head h3 { margin: 0; font-size: 15px; }

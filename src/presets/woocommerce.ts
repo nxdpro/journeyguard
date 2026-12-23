@@ -1,6 +1,8 @@
 import type { ElementHandle, Locator, Page, Request } from 'playwright';
 import type { PaymentMethod, Step, StepContext } from '../types.js';
 import { assertNotCovered, gotoUrl, locate, locateAll, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
+import { findTag, withoutTags } from '../markup.js';
+import { siteRequest } from '../site-request.js';
 import { formatDuration, resolveUrl, truncate } from '../util.js';
 import { assertNoErrorPage, CUT_OFF, detectGateways, finishedByServer, GATEWAY_SIGNATURES, hrefOf, LOGIN_REQUIRED, noFatalErrors, pageText, plain, recordLoadTime } from './common.js';
 import { label, optBool, optStr, optStrings, type PresetBuilder } from './options.js';
@@ -23,7 +25,10 @@ interface StoreCart {
   needs_shipping?: boolean;
   /** False while the shop waits for the customer's address before it talks about delivery. */
   has_calculated_shipping?: boolean;
-  shipping_address?: { country?: string };
+  shipping_address?: Partial<Address>;
+  billing_address?: Partial<Address>;
+  /** The ids of the methods this customer could pay with now. */
+  payment_methods?: string[];
   shipping_rates?: { shipping_rates?: unknown[] }[];
   /** Why the shop does not accept this cart, in its own words. */
   errors?: { message?: string }[];
@@ -47,6 +52,16 @@ interface ShopRun {
   cartNotice?: string;
   /** Set when no delivery was offered, but only the owner can tell whether that is a fault. */
   deliveryUnsure?: string;
+  /** The cart page has nothing to press that leads to the checkout, and nothing told its address. */
+  addressGuessed?: boolean;
+  /** An address this check gave its cart by itself and left there: what the shop offers may depend on it. */
+  givenAddress?: Partial<Address>;
+  /** The payment methods as a customer first sees them, before this check chose any. */
+  offered?: ShownMethod[];
+  /** The cart page sent the visitor to a login page. */
+  cartAsksLogin?: boolean;
+  /** How many requests had failed before the checkout was opened. */
+  failedBefore?: number;
 }
 
 /** A request of the product page to the shop that can carry a product: the page itself, or one in the background. */
@@ -116,7 +131,7 @@ const ADDED_NOTICE = ['.woocommerce-message', 'a.added_to_cart', '.wc-block-comp
 const ERROR_NOTICE = '.woocommerce-error li, div.woocommerce-error, .wc-block-components-notice-banner.is-error';
 const EMPTY_CART = ['.cart-empty', '.wc-empty-cart-message', '.wc-block-cart__empty-cart__title', '.wc-block-checkout-empty', '.wc-block-checkout-empty__title'];
 /** The wrapper of WooCommerce's checkout: a finished page closes its html tag after it. */
-const CHECKOUT_WRAPPER = /<div[^>]*\sclass=["']?[^"'>]*\bwoocommerce\b/;
+const checkoutWrapper = (page: string): number => findTag(page, 'div', (a) => /\bwoocommerce\b/.test(a.class ?? ''))?.at ?? -1;
 
 /** Said when products are in stock and have a price, but no visitor may buy them. */
 const CATALOGUE =
@@ -124,6 +139,16 @@ const CATALOGUE =
 const BUTTON_MISSING =
   'The product shows its price but no add-to-cart button, and next to it there is a link to log in. Either this shop sells to customers with an account only, or the button is missing.';
 const PAYMENT_HIDDEN = 'The payment methods are on the checkout page, but a visitor does not see them, so JourneyGuard cannot tell whether customers can pay.';
+const NO_ORDER_BUTTON = 'The checkout shows no button to place the order, so nobody can order';
+const ORDER_BUTTON_HIDDEN =
+  'The button that sends the order is hidden, and something else stands in its place. JourneyGuard cannot tell whether that is a button of a payment method, so it does not know whether customers can order.';
+const ORDER_BUTTON_LATER =
+  'The button that sends the order is hidden by itself in a step of the checkout that is not open yet. JourneyGuard cannot tell whether it appears when the customer gets there.';
+const NEEDS_ADDRESS =
+  'The shop offers no payment method while the customer has given no address, and none for an ordinary address in Nicosia, Athens or Madrid either, so JourneyGuard cannot tell whether customers can pay.';
+const NO_CHECKOUT_BUTTON = 'JourneyGuard found no button on the cart page that leads to the checkout. The checkout itself was opened at its own address.';
+const NO_WAY_TO_CHECKOUT =
+  'JourneyGuard found no button on the cart page that leads to the checkout, and there is no page at the usual address /checkout/, so the checkout was not checked. If the button is missing on purpose, set checkoutPath to the address of the checkout.';
 const NEEDS_INPUT =
   'The product asks the customer to fill in a field before it can be added to the cart, and JourneyGuard cannot know what to write. Set productUrl to a product without such a field.';
 const MANY_SOLD_OUT = 'The first products on the shop page are sold out, and JourneyGuard found none it could put in the cart. Set productUrl to a product that is in stock.';
@@ -174,10 +199,68 @@ function loginRequiredInPage(): 'login' | 'php-fatal' | false {
   return false;
 }
 
+/**
+ * Runs in the page. True when the shop asks the visitor to log in where the checkout or the cart belongs, as
+ * "log in before checkout" snippets and membership plugins do: on another page than the one `asked` for, or,
+ * without `asked`, in the content of the page itself, which then holds nothing else of a cart or a checkout.
+ * The login form has to be complete, with a user name: WordPress asks for a password alone on a page that
+ * is password-protected, and no customer has that password. And it has to be what the page is about: a login
+ * box in the header or at the side is on every page of some shops.
+ */
+function asksToLogInInPage(asked: string | null): boolean {
+  const CONTENT = 'main, [role=main], #content, #primary, .entry-content';
+  const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length > 0;
+  if (asked !== null) {
+    const pageOf = (url: URL) => `${decodeURIComponent(url.pathname).toLowerCase().replace(/\/+$/, '')}?${url.searchParams.get('page_id') ?? ''}`;
+    const to = new URL(asked, location.href);
+    const host = (h: string) => h.replace(/^www\./, '');
+    if (host(to.host) !== host(location.host) || pageOf(to) === pageOf(new URL(location.href))) return false;
+    if (document.querySelector('body.woocommerce-checkout, body.woocommerce-cart, form.woocommerce-checkout, form.checkout, .wc-block-checkout, .woocommerce-cart-form, .wc-block-cart')) return false;
+  } else {
+    const PARTS =
+      'form.woocommerce-checkout, form.checkout, .wc-block-checkout, .wp-block-woocommerce-checkout, #payment, .woocommerce-cart-form, .cart_totals, .wc-block-cart, .wp-block-woocommerce-cart, .cart-empty, .wc-empty-cart-message, .woocommerce-form-login-toggle';
+    if (document.querySelector(PARTS)) return false;
+    // WooCommerce's own wrapper with its notices is there on a checkout that lost its form, too. Around the
+    // login form of "My account" it is no checkout: the checkout's own login form waits behind a link.
+    const SHELL = 'div.woocommerce:not(.widget, .wc-block-store-notices)';
+    const account = (shell: Element) => Array.from(shell.querySelectorAll('form.woocommerce-form-login')).some(shown);
+    if (Array.from(document.querySelectorAll(`${SHELL} .woocommerce-notices-wrapper`)).some((notices) => !account(notices.closest(SHELL)!))) return false;
+    if (/(?:Fatal|Parse) error:|Stack trace:/.test(document.body.innerText)) return false;
+  }
+  const inContent = (form: Element) =>
+    !form.closest('[role=dialog], body [class*="modal" i], body [class*="popup" i]') && (form.closest(CONTENT) !== null || !document.querySelector(CONTENT));
+  return Array.from(document.querySelectorAll('form')).some(
+    (form) =>
+      !form.closest('header, footer, nav, aside, .widget') &&
+      (asked !== null || inContent(form)) &&
+      Array.from(form.querySelectorAll('input[type=password]')).some(shown) &&
+      Array.from(form.querySelectorAll('input')).some((i) => /^(?:text|email|tel)$/.test(i.type) && shown(i)) &&
+      Array.from(form.querySelectorAll('button, input[type=submit]')).some((b) => (b as HTMLButtonElement).type === 'submit' && shown(b)),
+  );
+}
+
+/** A script may still draw the cart or the checkout in the place of what the page shows at first. */
+const LOGIN_STAYS_MS = 1_500;
+
+/** Waits for a login form in the place of the checkout, at the checkout's own address. */
+async function loginInPlace(ctx: StepContext): Promise<boolean> {
+  const deadline = Date.now() + ctx.timeoutMs;
+  let since = 0;
+  while (Date.now() < deadline) {
+    since = (await ctx.page.evaluate(asksToLogInInPage, null).catch(() => false)) ? since || Date.now() : 0;
+    if (since && Date.now() - since >= LOGIN_STAYS_MS) return true;
+    await ctx.page.waitForTimeout(250);
+  }
+  return false;
+}
+
+/** The place of a login form in the page the server sent. */
+const passwordField = (page: string): number => findTag(page, 'input', (a) => a.type === 'password')?.at ?? -1;
+
 async function findProducts(ctx: StepContext, shopPath: string): Promise<ShopRun['products']> {
   // 1) The WooCommerce Store API lists products without depending on the theme's markup.
   const api = resolveUrl(ctx.baseUrl, '/wp-json/wc/store/v1/products?per_page=20');
-  const res = await ctx.page.request.get(api, { failOnStatusCode: false, timeout: ctx.timeoutMs, headers: ctx.siteHeaders }).catch(() => undefined);
+  const res = await siteRequest(ctx, api);
   if (res?.ok()) {
     const list = (await res.json().catch(() => [])) as StoreProduct[];
     if (Array.isArray(list)) {
@@ -255,8 +338,8 @@ async function loginInsteadOfButton(ctx: StepContext): Promise<boolean> {
     })
     .catch(() => ({ links: [] as string[], priced: false }));
   for (const url of [...new Set(links)].slice(0, 4)) {
-    const res = await ctx.page.request.get(url, { failOnStatusCode: false, timeout: ctx.timeoutMs, headers: ctx.siteHeaders }).catch(() => undefined);
-    if (res?.ok() && /<input[^>]*\btype=["']?password/i.test(await res.text().catch(() => ''))) {
+    const res = await siteRequest(ctx, url);
+    if (res?.ok() && findTag(await res.text().catch(() => ''), 'input', (a) => a.type?.toLowerCase() === 'password')) {
       // With its price on show the product looks like one that anybody can buy, and the link may be about
       // something else ("log in to earn points"): then a lost button is just as likely.
       if (priced) throw new NotTestedError(BUTTON_MISSING);
@@ -401,8 +484,12 @@ async function pageAnswered(click: ClickTrace): Promise<boolean> {
 /** A script that answers a click does it at once. */
 const CLICK_ANSWER_MS = 1_500;
 
+/** A page can send requests by the thousand, to addresses of any length. The latest of them, and the start of an address, say enough. */
+const MOST_REQUESTS = 500;
+const LONGEST_KEY = 300;
+
 /** Writes down what the product page asks the shop for, from the moment it opens. */
-function watchRequests(ctx: StepContext, run: ShopRun): void {
+export function watchRequests(ctx: StepContext, run: Pick<ShopRun, 'requests'>): void {
   const first = run.requests === undefined;
   run.requests = [];
   if (!first) return;
@@ -417,9 +504,10 @@ function watchRequests(ctx: StepContext, run: ShopRun): void {
     if (!page && r.method() === 'GET' && !/add[-_]to[-_]cart/i.test(r.url())) return;
     // WordPress tells the requests to one address apart by their "action".
     const action = /\b(?:wc-ajax|action)"?[=:\s"]+([\w-]+)/.exec(text)?.[1] ?? '';
-    const asked: ShopRequest = { at: Date.now(), key: `${r.method()} ${url.pathname} ${action}`, page, cart: /cart/i.test(text), open: true };
+    const key = `${r.method()} ${action} ${url.pathname}`.slice(0, LONGEST_KEY);
+    const asked: ShopRequest = { at: Date.now(), key, page, cart: /cart/i.test(text), open: true };
     seen.set(r, asked);
-    run.requests?.push(asked);
+    if ((run.requests ??= []).push(asked) > MOST_REQUESTS) run.requests.shift();
   });
   ctx.page.on('response', (r) => {
     const asked = seen.get(r.request());
@@ -438,27 +526,28 @@ function watchRequests(ctx: StepContext, run: ShopRun): void {
  * ("12 people are looking at this", a refresh of the small cart): those come again and again, or long
  * after the click without a word about the cart.
  */
-function sentByClick(run: ShopRun): ShopRequest[] {
-  const { click, requests = [] } = run;
+export function sentByClick({ click, requests = [] }: { click?: Pick<ClickTrace, 'startedAt' | 'doneAt'>; requests?: ShopRequest[] }): ShopRequest[] {
   if (!click) return [];
+  // When each question was asked for the first and for the last time.
+  const times = new Map<string, { first: number; last: number }>();
+  for (const { key, at } of requests) times.set(key, { first: times.get(key)?.first ?? at, last: at });
   return requests.filter((r) => {
     if (r.at < click.startedAt) return false;
     if (r.page) return true;
     if (!r.cart && r.at > click.doneAt + CLICK_ANSWER_MS) return false;
-    return !requests.some((o) => o.key === r.key && (o.at < click.startedAt || Math.abs(o.at - r.at) > 1_000));
+    const { first, last } = times.get(r.key)!;
+    return first >= click.startedAt && r.at - first <= 1_000 && last - r.at <= 1_000;
   });
 }
 
 /** The shop's own words on one line, without markup and quotation marks that would end the quotation. */
 function said(texts: (string | undefined)[]): string | undefined {
-  const text = texts.map((t) => (t ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/"/g, "'").replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
+  const text = texts.map((t) => withoutTags((t ?? '').slice(0, 20_000), ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/"/g, "'").replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
   return text ? truncate(text, 200) : undefined;
 }
 
 async function readCart(ctx: StepContext): Promise<{ status: number; cart?: StoreCart; nonce?: string } | undefined> {
-  const res = await ctx.page.request
-    .get(resolveUrl(ctx.baseUrl, CART_API), { failOnStatusCode: false, timeout: ctx.timeoutMs, headers: ctx.siteHeaders })
-    .catch(() => undefined);
+  const res = await siteRequest(ctx, resolveUrl(ctx.baseUrl, CART_API));
   if (!res) return undefined;
   const body = (await res.json().catch(() => undefined)) as StoreCart | undefined;
   return { status: res.status(), cart: res.ok() && body && typeof body === 'object' ? body : undefined, nonce: res.headers()['nonce'] };
@@ -556,6 +645,15 @@ export function parseAddress(text: string): Address | undefined {
   return m ? { country: m[1]!.toUpperCase(), state: m[2]?.toUpperCase(), postcode: m[3]! } : undefined;
 }
 
+/** Tells the shop where this visit's customer lives, as the checkout does while a customer types. It stays in this visit's cart. */
+async function giveAddress(ctx: StepContext, nonce: string | undefined, to: { shipping_address?: Partial<Address>; billing_address?: Partial<Address> }): Promise<StoreCart | undefined> {
+  const res = await siteRequest(ctx, resolveUrl(ctx.baseUrl, `${CART_API}/update-customer`), {
+    headers: nonce ? { Nonce: nonce } : {},
+    json: Object.fromEntries(Object.entries(to).map(([kind, address]) => [kind, { address_1: '1 Test Street', state: '', ...address }])),
+  });
+  return res?.ok() ? ((await res.json().catch(() => undefined)) as StoreCart | undefined) : undefined;
+}
+
 /** True when the shop has an address, has looked for delivery options and found none. */
 const noDelivery = (cart: StoreCart) =>
   cart.needs_shipping === true &&
@@ -585,41 +683,57 @@ async function checkDelivery(ctx: StepContext, deliverTo: string | undefined): P
     ctx.info.deliveryNotChecked = country;
     return;
   }
-  const askFor = async (to: Partial<Address>): Promise<StoreCart | undefined> => {
-    const res = await ctx.page.request
-      .post(resolveUrl(ctx.baseUrl, `${CART_API}/update-customer`), {
-        failOnStatusCode: false,
-        timeout: ctx.timeoutMs,
-        headers: { ...ctx.siteHeaders, ...(answer?.nonce ? { Nonce: answer.nonce } : {}) },
-        data: { shipping_address: { address_1: '1 Test Street', state: '', ...to } },
-      })
-      .catch(() => undefined);
-    return res?.ok() ? ((await res.json().catch(() => undefined)) as StoreCart | undefined) : undefined;
-  };
+  const askFor = (to: Partial<Address>) => giveAddress(ctx, answer?.nonce, { shipping_address: to });
   const updated = await askFor(address);
   if (wanted && !updated) throw new NotTestedError(`The shop did not accept the address of the option deliverTo ("${deliverTo}"), so delivery could not be checked.`);
-  if (!noDelivery(updated ?? cart)) return;
+  // The rest of the checkout is looked at with the address it opened with, as a customer first sees it.
+  const putBack = async (last: Partial<Address>) => {
+    if (!(await askFor({ city: '', postcode: '', ...cart.shipping_address }))) runOf(ctx).givenAddress = last;
+  };
+  if (!noDelivery(updated ?? cart)) {
+    if (!wanted && updated) await putBack(address);
+    return;
+  }
   const place = [address.city, address.postcode, `(${address.country})`].filter(Boolean).join(' ');
   if (wanted) throw new StepError(`The shop offers no delivery option to ${place}, so customers there cannot complete an order`);
   let elsewhere = false;
+  let last = address;
   for (const other of Object.values(CAPITALS).filter((a) => a !== address)) {
     const there = await askFor(other);
+    last = other;
     elsewhere = (there?.shipping_rates ?? []).some((p) => (p.shipping_rates ?? []).length > 0);
     if (elsewhere) break;
   }
-  // The rest of the checkout is looked at with the address it opened with.
-  await askFor({ city: '', postcode: '', ...cart.shipping_address });
+  await putBack(last);
   if (elsewhere) ctx.info.deliveryNotChecked = country;
   else runOf(ctx).deliveryUnsure = `The shop offers no delivery option to ${place}, so this order could not be completed there. If you deliver to certain areas only, set deliverTo to an address you deliver to.`;
 }
 
-const deliveryKnown: Step = {
-  name: 'The order can be delivered',
+/** A script of the shop or its plugins that did not load since the checkout was opened. */
+function lostScript(ctx: StepContext, wanted: (url: string) => boolean): string | undefined {
+  const scripts = ctx.failedRequests().slice(runOf(ctx).failedBefore ?? 0).filter((r) => r.resourceType === 'script' && wanted(r.url));
+  const lost = scripts.find((r) => /checkout/i.test(r.url)) ?? scripts[0];
+  return lost && `${lost.url} (${lost.status ? `HTTP ${lost.status}` : lost.failure})`;
+}
+
+/** Runs last: doubts that only the owner can settle must not hide a failure that is certain. */
+const nothingUnsure: Step = {
+  name: 'Nothing stands in the way of the order',
   custom: async (ctx) => {
+    if (ctx.info.checkoutInSteps) {
+      // "Next" is never pressed, so nobody saw it work, and it needs its script.
+      // A widget of another company is not that script.
+      const site = new URL(ctx.baseUrl).hostname.replace(/^www\./, '');
+      const lost = lostScript(ctx, (url) => /\/wp-(?:content|includes)\//.test(url) && `.${new URL(url).hostname}`.endsWith(`.${site}`));
+      if (lost) throw new NotTestedError(`The checkout comes in several steps, and a script of the page did not load: ${lost}. JourneyGuard does not press "next", so it cannot tell whether customers get past the first step.`);
+    }
     const unsure = runOf(ctx).deliveryUnsure;
     if (unsure) throw new NotTestedError(unsure);
   },
 };
+
+const cartRefused = (why: string) =>
+  new NotTestedError(`The shop does not accept this cart at checkout: "${why.replace(/[.\s]+$/, '')}". Set productUrl to a product that can be bought on its own, for example a more expensive one.`);
 
 const pathOf = (ctx: StepContext, url: string) => new URL(url, ctx.baseUrl).pathname;
 /** Whatever a product page shows (a cart that slides open, a checkout below the product), it is not that page of the shop. */
@@ -641,20 +755,37 @@ function addressOf(page: Page): string {
 
 /**
  * Runs in the page. A checkout in several steps has all its parts in the page and shows one of them. True
- * when a part is hidden because it belongs to another step: next to the hidden step there is a visible one
- * of the same kind, with fields to fill in.
+ * when a part is hidden because it belongs to another step. A part that a style rule hides by mistake looks
+ * much the same, so a step has to prove itself: it is a section and not a row of the form, it alone is
+ * hidden and nothing inside it, a visible section of the same kind with fields stands next to it, and
+ * there is a button that leads on. The block checkout shows all its sections at once and has no steps.
  */
 function inLaterStepInPage(selector: string): boolean {
   const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length > 0;
   const parts = Array.from(document.querySelectorAll(selector));
   if (parts.some(shown)) return false;
+  const leadsOn = (area: Element) =>
+    Array.from(area.querySelectorAll('button, input[type=button], input[type=submit], [role=button], a.button, a[class*="next" i], a[href^="#"]')).some(
+      (el) =>
+        shown(el) &&
+        // Buttons every checkout has: they open a box, show a password or send the order.
+        !el.closest(
+          '.woocommerce-info, .woocommerce-form-coupon-toggle, .woocommerce-form-login-toggle, .checkout_coupon, .woocommerce-form-coupon, .form-row:not(form.login *), .show-password-input, #payment, #place_order, .woocommerce-terms-and-conditions-wrapper, .woocommerce-privacy-policy-text, .select2, .wc-backward, form[role=search], nav, header, footer',
+        ),
+    );
   return parts.some((part) => {
+    if (part.closest('.wc-block-checkout')) return false;
     let step: Element = part;
-    while (step.parentElement && step.parentElement !== document.body && !shown(step.parentElement)) step = step.parentElement;
-    const kinds = Array.from(step.classList).filter((c) => !/^(?:form-row|col)/.test(c));
+    while (step.parentElement && step.parentElement !== document.body && !shown(step.parentElement)) {
+      // Hidden by itself, whatever the step around it does.
+      if (getComputedStyle(step).display === 'none') return false;
+      step = step.parentElement;
+    }
+    if (step.matches('.form-row, p, li, tr, label, span, input, button')) return false;
+    const kinds = Array.from(step.classList).filter((c) => !/^col/.test(c));
     // A login step stands before the form that holds the others.
     const form = step.parentElement?.matches('form') ? Array.from(step.parentElement.parentElement?.children ?? []) : [];
-    return [...Array.from(step.parentElement?.children ?? []), ...form].some(
+    const another = [...Array.from(step.parentElement?.children ?? []), ...form].some(
       (other) =>
         other !== step &&
         other.tagName === step.tagName &&
@@ -662,6 +793,7 @@ function inLaterStepInPage(selector: string): boolean {
         shown(other) &&
         Array.from(other.querySelectorAll('input:not([type=hidden]), select, textarea')).some(shown),
     );
+    return another && leadsOn(step.closest('.woocommerce') ?? document.body);
   });
 }
 const inLaterStep = (ctx: StepContext, selectors: string[]) => ctx.page.evaluate(inLaterStepInPage, selectors.join(', ')).catch(() => false);
@@ -692,15 +824,22 @@ function cartRefusedInPage(): boolean {
   return Array.from(document.querySelectorAll('.woocommerce a.wc-backward')).some((a) => a.getClientRects().length > 0);
 }
 
+/** WordPress shows its password form in the place of a page that is set to "password protected". */
+async function passwordProtected(ctx: StepContext): Promise<StepError | undefined> {
+  if (!(await ctx.page.locator('form.post-password-form').first().isVisible().catch(() => false))) return undefined;
+  return new StepError(`The page ${new URL(ctx.page.url()).pathname} is password-protected in WordPress, so customers cannot get past it`);
+}
+
 /** The checkout never showed its form: says why, as far as the page tells. */
-async function missingForm(ctx: StepContext, failedBefore: number): Promise<StepError> {
+async function missingForm(ctx: StepContext): Promise<StepError> {
+  const closed = await passwordProtected(ctx);
+  if (closed) return closed;
   // Block themes have a place for the shop's notices on every page; that one is not the checkout.
   const markup = await ctx.page.locator([...CHECKOUT_FORM, 'div.woocommerce:not(.widget, .wc-block-store-notices) .woocommerce-notices-wrapper'].join(', ')).count();
   if (markup === 0) return new StepError(`The checkout button opens ${new URL(ctx.page.url()).pathname}, and there is no checkout on that page`);
   if ((await ctx.page.locator('.wc-block-checkout').count()) > 0) {
-    const scripts = ctx.failedRequests().slice(failedBefore).filter((r) => r.resourceType === 'script' && /\/plugins\/|\/wp-includes\//.test(r.url));
-    const lost = scripts.find((r) => /checkout/i.test(r.url)) ?? scripts[0];
-    if (lost) return new StepError(`The checkout form did not appear, because a script it needs did not load: ${lost.url} (${lost.status ? `HTTP ${lost.status}` : lost.failure})`);
+    const lost = lostScript(ctx, (url) => /\/plugins\/|\/wp-includes\//.test(url));
+    if (lost) return new StepError(`The checkout form did not appear, because a script it needs did not load: ${lost}`);
   }
   const form = await locate(ctx.page, CHECKOUT_FORM).isVisible().catch(() => false);
   return new StepError(`Element not visible after ${formatDuration(ctx.timeoutMs)}: ${form ? 'email field of the checkout' : 'checkout form'}`);
@@ -779,10 +918,10 @@ async function findCartUrl(ctx: StepContext): Promise<string> {
     })
     .catch(() => undefined);
   if (fromParams) return new URL(fromParams, ctx.page.url()).toString();
-  const avoid = new Set([String(ctx.info.productUrl ?? ''), resolveUrl(ctx.baseUrl, '/shop/'), ctx.page.url()].map((u) => u.replace(/[?#].*$/, '')));
+  const avoid = new Set([String(ctx.info.productUrl ?? ''), resolveUrl(ctx.baseUrl, '/shop/'), ctx.page.url()].map((u) => u.split(/[?#]/)[0]!));
   for (const sel of CART_LINKS) {
     const href = await hrefOf(ctx, [sel]);
-    if (href && !avoid.has(href.replace(/[?#].*$/, ''))) return href;
+    if (href && !avoid.has(href.split(/[?#]/)[0]!)) return href;
   }
   return resolveUrl(ctx.baseUrl, '/cart/');
 }
@@ -795,7 +934,65 @@ async function findCheckoutUrl(ctx: StepContext): Promise<string> {
     ctx.page
       .evaluate(() => (window as unknown as { wcSettings?: { storePages?: { checkout?: { permalink?: string } } } }).wcSettings?.storePages?.checkout?.permalink || undefined)
       .catch(() => undefined);
-  return (await hrefOf(ctx, CHECKOUT_LINKS)) ?? resolveUrl(ctx.baseUrl, (await published()) ?? '/checkout/');
+  const known = (await hrefOf(ctx, CHECKOUT_LINKS)) ?? (await published());
+  const url = resolveUrl(ctx.baseUrl, known ?? '/checkout/');
+  // Without the button most customers stop here. A theme may have a link of its own in its place, and a
+  // plugin may take the button away until a minimum is reached, so this is a warning.
+  if (ctx.info.cartUrl) {
+    const leads = await cartLeadsOn(ctx, url);
+    if (!leads) ctx.warn(NO_CHECKOUT_BUTTON);
+    runOf(ctx).addressGuessed = !leads && !known;
+  }
+  return url;
+}
+
+/**
+ * Looks for the way from the cart to the checkout as a customer does, who scrolls: while its place is below
+ * the visible part of the page, the block cart hides its button on a wide screen.
+ */
+async function cartLeadsOn(ctx: StepContext, checkout: string): Promise<boolean> {
+  await ctx.page
+    .evaluate(() => document.querySelector('.wc-block-cart__submit, .wc-proceed-to-checkout')?.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    .catch(() => undefined);
+  if (await ctx.page.waitForFunction(leadsToCheckoutInPage, checkout, { timeout: 1_500 }).then(() => true, () => false)) return true;
+  for (let screen = 0; screen < 20; screen++) {
+    const more = await ctx.page
+      .evaluate((n) => {
+        window.scrollTo({ top: n * innerHeight * 0.7, behavior: 'instant' });
+        return n * innerHeight * 0.7 + innerHeight < document.documentElement.scrollHeight;
+      }, screen)
+      .catch(() => false);
+    await ctx.page.waitForTimeout(250);
+    if (await ctx.page.evaluate(leadsToCheckoutInPage, checkout).catch(() => false)) return true;
+    if (!more) break;
+  }
+  return false;
+}
+
+/** Runs in the page: the cart page has something to press that leads to the checkout. The menu of the site does not count. */
+function leadsToCheckoutInPage(checkout: string): boolean {
+  const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length > 0;
+  const pageOf = (url: URL) => `${url.pathname.replace(/\/+$/, '').toLowerCase()}?${url.searchParams.get('page_id') ?? ''}`;
+  const target = pageOf(new URL(checkout));
+  const leads = (address: string | null) => address !== null && URL.canParse(address, location.href) && pageOf(new URL(address, location.href)) === target;
+  const own = '.wc-proceed-to-checkout, .wc-block-cart__submit, .wc-block-cart__submit-container';
+  // Page builders make a button that leads there by a script: its address stands in an attribute (onclick, data-href).
+  const decoded = (text: string) => {
+    try {
+      return decodeURI(text);
+    } catch {
+      return text;
+    }
+  };
+  const [path, id] = target.split('?') as [string, string];
+  const address = id ? `[?&]page_id=${id}(?!\\d)` : path && `${decoded(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`;
+  const mentions = (el: Element) => address !== '' && Array.from(el.attributes).some((a) => new RegExp(address, 'i').test(decoded(a.value.replace(/\\\//g, '/'))));
+  return Array.from(document.querySelectorAll('a, button, input[type=submit], input[type=button], [role=button], [onclick], iframe')).some(
+    (el) =>
+      shown(el) &&
+      !el.closest('header, nav, footer, .wc-block-mini-cart__drawer, .widget_shopping_cart') &&
+      (el.closest(own) !== null || mentions(el) || leads(el.getAttribute('href')) || leads(el.getAttribute('formaction')) || (el as HTMLButtonElement).name === 'proceed' || (el.closest('form') !== null && el.tagName !== 'A' && leads(el.closest('form')!.getAttribute('action')))),
+  );
 }
 
 async function clickAddToCart(ctx: StepContext): Promise<void> {
@@ -942,23 +1139,279 @@ export function soleMatches(methods: ShownMethod[], expectPayments: string[]): s
 }
 
 /**
+ * Reads what is on offer before anything is chosen: the search for the order button may choose other methods,
+ * and a shop can answer that with another list. The classic checkout draws its list again when it has the
+ * answer about the totals, so that is waited for, also where the list belongs to a step that is not open.
+ */
+const readOffer: Step = {
+  name: 'Payment methods read',
+  custom: async (ctx) => {
+    const run = runOf(ctx);
+    const waiting = async () => (await ctx.page.locator(ORDER_LOADER).count().catch(() => 0)) > 0;
+    const deadline = Date.now() + ctx.timeoutMs;
+    // After an error the sheet stays for ever, and the check of the order button says so.
+    while ((await waiting()) && (run.orderReview?.status ?? 0) < 400 && Date.now() < deadline) await ctx.page.waitForTimeout(250);
+    if (!(await waiting())) run.offered = await readPaymentMethods(ctx);
+  },
+};
+
+/**
  * Writes down what is on offer, so that a method that disappears is noticed. The last step of its stage:
- * by then the classic checkout has its answer about the totals, which draws the list again, however long
- * the shop took, and a stage that failed or could not be tested is not learned from.
+ * a stage that failed or could not be tested is not learned from.
  */
 const rememberPayments = (expectPayments: string[], deliverTo: string | undefined): Step => ({
   name: 'Payment methods noted',
   custom: async (ctx) => {
-    const offered = await readPaymentMethods(ctx);
+    const { offered, givenAddress: given } = runOf(ctx);
     if (!offered) return;
     const product = new URL(String(ctx.info.productUrl));
     const expected = soleMatches(offered, expectPayments);
     // With plain permalinks every product has the path "/": the query string tells them apart. Another
-    // address may bring other methods (cash on delivery in one country only), as another product does.
-    const cart = product.pathname + product.search + (deliverTo ? ` > ${deliverTo.replace(/\s+/g, ' ').toUpperCase()}` : '');
+    // address may bring other methods (cash on delivery in one country only), as another product does,
+    // whether the owner named it or this check had to give one.
+    const address = given ? [given.country, given.postcode].filter(Boolean).join(' ') : deliverTo?.replace(/\s+/g, ' ').toUpperCase();
+    const cart = product.pathname + product.search + (address ? ` > ${address}` : '');
     ctx.recordPayments({ cart, methods: offered.map(({ id, label: name }) => ({ id, label: name })), ...(expected.length ? { expected } : {}) });
   },
 });
+
+/**
+ * Runs in the page: a rule of its own hides the list of methods. A step that is not open hides the whole
+ * payment part, and the list inside it stays as it is.
+ */
+function methodsHiddenInPage(): boolean {
+  const items = Array.from(document.querySelectorAll('#payment li.wc_payment_method, .wc-block-checkout__payment-method .wc-block-components-radio-control-accordion-option'));
+  const hidden = (item: Element) => {
+    const part = item.closest('#payment, .wc-block-checkout__payment-method');
+    if (part && getComputedStyle(part).visibility === 'visible' && getComputedStyle(item).visibility !== 'visible') return true;
+    for (let el: Element | null = item; el && el !== part; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || Number(style.opacity) === 0) return true;
+    }
+    return false;
+  };
+  return items.length > 0 && items.every(hidden);
+}
+
+/** Waits until the checkout offers at least one payment method that a customer can see. */
+async function waitForMethods(ctx: StepContext): Promise<void> {
+  const part = await waitForPart(ctx, PAYMENT_METHODS);
+  if (part === 'missing') {
+    if ((await ctx.page.locator(PAYMENT_METHOD_ITEMS).count()) > 0) throw new NotTestedError(PAYMENT_HIDDEN);
+    throw new StepError('Payment methods section did not appear on checkout');
+  }
+  // Classic and block checkouts both render a notice when no gateway is usable.
+  const blockNotice = () => ctx.page.locator('.wc-block-checkout__no-payment-methods-notice').isVisible().catch(() => false);
+  if ((await blockNotice()) || /no (available )?payment methods( available)?|δεν υπάρχουν διαθέσιμοι τρόποι πληρωμής/i.test(await pageText(ctx))) {
+    throw new StepError('Checkout says there are no available payment methods');
+  }
+  // Block checkouts load payment methods asynchronously: give them the step timeout.
+  const deadline = Date.now() + ctx.timeoutMs;
+  // Count real methods only: the block's heading and loading placeholders are not one.
+  const items = ctx.page.locator(PAYMENT_METHOD_ITEMS);
+  let methods = 0;
+  let refusals = 0;
+  while (Date.now() < deadline) {
+    if (await blockNotice()) throw new StepError('Checkout says there are no available payment methods');
+    methods = await items.count();
+    // A checkout offering only express payments (Apple Pay, Google Pay, PayPal buttons) is fine too.
+    if (methods === 0 && (await ctx.page.locator('.wc-block-components-express-payment').isVisible().catch(() => false))) return;
+    // A shop with one method may hide the list, because there is nothing to choose.
+    const listed = async () => (part === 'later' || (await items.filter({ visible: true }).count()) > 0) && !(await ctx.page.evaluate(methodsHiddenInPage).catch(() => false));
+    if (methods === 1 || (methods > 1 && (await listed()))) return;
+    // The classic checkout says it in the list itself, in the language of the shop. The list is
+    // drawn again once the totals are there, so it has to stay like that for a moment.
+    refusals = methods === 0 && (await ctx.page.locator('#payment .wc_payment_methods > li').count()) > 0 ? refusals + 1 : 0;
+    if (refusals > 5) throw new StepError('Checkout says there are no available payment methods');
+    await ctx.page.waitForTimeout(400);
+  }
+  if (methods > 0) throw new NotTestedError(PAYMENT_HIDDEN);
+  throw new StepError('Checkout shows no payment method to choose');
+}
+
+/**
+ * The checkout offers no payment method. True when that was only for want of an address: the visit has one
+ * now, and the shop has methods for it. False when the shop has none for a customer it does deliver to.
+ * Everything in between is "not tested": the country may be a guess, and a shop may sell elsewhere only.
+ */
+async function methodsNeedAddress(ctx: StepContext): Promise<boolean> {
+  const answer = await readCart(ctx);
+  const cart = answer?.cart;
+  if (!cart || !Array.isArray(cart.payment_methods)) {
+    const typed = await ctx.page.locator('#billing_country').first().inputValue({ timeout: 1_000 }).catch(() => undefined);
+    if (typed === '') throw new NotTestedError(NEEDS_ADDRESS);
+    return false;
+  }
+  const country = cart.billing_address?.country || cart.shipping_address?.country || '';
+  const named = cart.billing_address?.country ? cart.billing_address : cart.shipping_address;
+  const own: Partial<Address> | undefined = country ? (CAPITALS[country] ?? { country, state: named?.state, city: named?.city, postcode: named?.postcode }) : undefined;
+  const delivers = (c: StoreCart) => c.needs_shipping === false || (c.shipping_rates ?? []).some((p) => (p.shipping_rates ?? []).length > 0);
+  // The block checkout leaves out a method that is bound to a way of delivery until there is one, and
+  // the cart lists it all the same: only with both does an address say that the customer can pay.
+  const complete = (c: StoreCart) => (c.payment_methods ?? []).length > 0 && delivers(c);
+  // The shop knows this customer and has methods, but the checkout does not show them.
+  if (country && complete(cart)) return false;
+  let sellsHere = false;
+  for (const address of [...(own ? [own] : []), ...Object.values(CAPITALS).filter((a) => a !== own)]) {
+    const there = await giveAddress(ctx, answer?.nonce, { billing_address: address, shipping_address: address });
+    if (!there) continue;
+    if (complete(there)) {
+      if (!country || address === own) {
+        runOf(ctx).givenAddress = address;
+        return true;
+      }
+      throw new NotTestedError(`The shop offers no payment method to a customer in ${country}, the country it chose for this visit, but it does in ${address.city} (${address.country}), so JourneyGuard cannot tell whether your customers can pay.`);
+    }
+    sellsHere ||= delivers(there);
+  }
+  if (!country && !sellsHere) throw new NotTestedError(NEEDS_ADDRESS);
+  return false;
+}
+
+/** Payment providers and wallets, as their own buttons name them in an address, a class or a label. */
+const PROVIDERS =
+  'paypal|ppcp|stripe(?!d)|apple-?_?\\s?pay|google-?_?\\s?pay|\\bgpay|amazon-?_?\\s?pay|shop-?_?\\s?pay\\b|link-?_?pay|viva_?wallet|vivapayments|\\bviva\\b|\\bjcc|everypay|cardlink|\\bnexi\\b|alpha_?bank|piraeus|winbank|eurobank|worldline|\\biris\\b|iris_?pay|revolut|klarna|squareup|squarecdn|wc-square|adyen|braintree|mollie|satispay|bizum|redsys|afterpay|clearpay|razorpay|skrill|sumup';
+
+/** Something to press in the place of the order button. `sign` tells it from the others. */
+interface InItsPlace {
+  sign: string;
+  provider: boolean;
+  /** An advertisement of a provider ("pay in 3 instalments"): it is there to read, not to press. */
+  message: boolean;
+}
+
+/**
+ * Runs in the page: what a customer sees in the row of the hidden order button or after it. Payment methods
+ * such as PayPal put a button of their own there, and plugins put captchas and card logos there, so what
+ * is found is only a button of a method when it names a provider or comes and goes with the method chosen.
+ * `later`: the whole part waits for its step, so only what is hidden inside that step counts as hidden.
+ */
+function inPlaceOfOrderInPage({ orderButton, providers, later }: { orderButton: string; providers: string; later: boolean }): InItsPlace[] {
+  const order = document.querySelector(orderButton);
+  const row = order?.closest('.place-order, .wc-block-checkout__actions') ?? document.querySelector('.wc-block-checkout__actions');
+  const area = order?.closest('form') ?? row;
+  if (!area) return [];
+  const hides = (el: Element) => getComputedStyle(el).display === 'none';
+  let step: Element | null = null;
+  if (later) for (let el = order?.parentElement ?? null; el && el !== document.body; el = el.parentElement) if (hides(el)) step = el;
+  const shown = (el: Element) => {
+    if (step?.contains(el)) {
+      for (let e: Element | null = el; e && e !== step; e = e.parentElement) if (hides(e)) return false;
+      return true;
+    }
+    const box = el.getBoundingClientRect();
+    return el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && box.width >= 40 && box.height >= 20;
+  };
+  const words = (el: Element) => ['id', 'class', 'name', 'title', 'aria-label', 'src', 'value'].map((a) => el.getAttribute(a) ?? '').join(' ');
+  const named = new RegExp(providers, 'i');
+  // Asked of names only: the address of a real button lists every part that was loaded, messages included.
+  const names = (el: Element) => ['id', 'class', 'name', 'title'].map((a) => el.getAttribute(a) ?? '').join(' ');
+  const found: InItsPlace[] = [];
+  for (const el of Array.from(area.querySelectorAll('*'))) {
+    if (el === order || !(el.matches('button, input[type=button], input[type=submit], iframe, [role=button]') || (el.tagName.includes('-') && /pay|button/i.test(el.tagName)))) continue;
+    if (!row?.contains(el) && !(order && (order.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) continue;
+    if (el.closest('.wc_payment_methods, .checkout_coupon, .woocommerce-form-coupon, .wc-backward, .woocommerce-terms-and-conditions-wrapper, body [class*="coupon" i], body [class*="return-to-cart" i], .wc-block-components-totals-wrapper, .form-row:not(.place-order), .select2')) continue;
+    if (!shown(el)) continue;
+    // Its own words and those of the boxes around it, up to the parts every checkout has.
+    let text = `${el.tagName} ${words(el)} ${(el.textContent ?? '').slice(0, 80)}`;
+    const sign = text;
+    let called = `${el.tagName} ${names(el)}`;
+    for (let e = el.parentElement; e && e !== area && !e.matches('form, #payment, .place-order, .wc-block-checkout__actions'); e = e.parentElement) {
+      text += ` ${words(e)}`;
+      called += ` ${names(e)}`;
+    }
+    // A captcha stands there in healthy shops and in broken ones.
+    if (/captcha|turnstile|challenges\.cloudflare/i.test(text)) continue;
+    const message = /messag|(?:klarna|clearpay|afterpay)-placement/i.test(called);
+    found.push({ sign, provider: !message && named.test(text), message });
+  }
+  return found;
+}
+
+/** Runs in the page: the button, or the part of the checkout it belongs to, has an opacity of 0. */
+function transparentInPage(button: Element): boolean {
+  for (let el: Element | null = button; el; el = el.parentElement) {
+    if (Number(getComputedStyle(el).opacity) === 0) return true;
+    if (el.matches('#payment, .wc-block-checkout__actions, form')) return false;
+  }
+  return false;
+}
+
+/** How long a method that was just chosen gets to show the order button. */
+const METHOD_ANSWER_MS = 1_500;
+
+/**
+ * The button that sends the order is there. Methods such as PayPal bring a button of their own and hide the
+ * shop's while they are chosen, so before it is missed the other methods are chosen, one after the other.
+ */
+async function seeOrderButton(ctx: StepContext): Promise<void> {
+  const button = locate(ctx.page, PLACE_ORDER);
+  const shown = async () => {
+    if (!(await button.isVisible().catch(() => false))) return false;
+    if (!(await button.evaluate(transparentInPage, undefined, { timeout: 1_000 }).catch(() => false))) return true;
+    // Some themes let a part of the page appear when the visitor has scrolled to it.
+    await button.scrollIntoViewIfNeeded({ timeout: 1_000 }).catch(() => undefined);
+    return false;
+  };
+  // In a step that is not open yet only the button itself is asked: a step may fade in as a whole.
+  const transparentItself = () =>
+    ctx.page
+      .locator(PLACE_ORDER.join(', '))
+      .evaluateAll((els) => els.every((el) => Number(getComputedStyle(el).opacity) === 0))
+      .catch(() => false);
+  const appears = async (ms: number) => {
+    const until = Date.now() + ms;
+    do {
+      if (await shown()) return true;
+      if ((await inLaterStep(ctx, PLACE_ORDER)) && !(await transparentItself())) return true;
+      await ctx.page.waitForTimeout(150);
+    } while (Date.now() < until);
+    return false;
+  };
+  const deadline = Date.now() + ctx.timeoutMs;
+  if (await appears(METHOD_ANSWER_MS)) return;
+  const inItsPlace = async () =>
+    ctx.page.evaluate(inPlaceOfOrderInPage, { orderButton: PLACE_ORDER.join(', '), providers: PROVIDERS, later: await inLaterStep(ctx, ['#payment']) }).catch(() => [] as InItsPlace[]);
+  const signs = async () => new Set((await inItsPlace()).filter((f) => !f.message).map((f) => f.sign));
+  const choices = ctx.page.locator('#payment li.wc_payment_method input[name="payment_method"], .wc-block-checkout__payment-method input[type=radio]');
+  const choose = (i: number) =>
+    choices
+      .nth(i)
+      .evaluate((el) => {
+        const radio = el as HTMLInputElement;
+        if (radio.checked || radio.disabled) return false;
+        radio.click();
+        return true;
+      }, undefined, { timeout: 2_000 })
+      .catch(() => false);
+  let chosen = await choices.evaluateAll((els) => els.findIndex((el) => (el as HTMLInputElement).checked)).catch(() => -1);
+  let before = await signs();
+  for (let i = 0; i < Math.min(await choices.count(), 6); i++) {
+    if (!(await choose(i))) continue;
+    if (await appears(METHOD_ANSWER_MS)) return;
+    const now = await signs();
+    const changed = [...new Set([...before, ...now])].filter((s) => before.has(s) !== now.has(s));
+    if (changed.length && chosen >= 0 && (await choose(chosen))) {
+      // Something that was only slow to load does not go away again with the method.
+      if (await appears(METHOD_ANSWER_MS)) return;
+      const again = await signs();
+      if (changed.some((s) => again.has(s) === before.has(s))) return;
+      await choose(i);
+    }
+    before = now;
+    chosen = i;
+  }
+  let found: InItsPlace[];
+  do {
+    found = await inItsPlace();
+    if (found.some((f) => f.provider)) return;
+    // Waiting does not open the step, and nobody can know what the button looks like once it is open.
+    if ((await inLaterStep(ctx, PLACE_ORDER)) && (await transparentItself())) throw new NotTestedError(ORDER_BUTTON_LATER);
+  } while (!(await appears(500)) && Date.now() < deadline);
+  if (await appears(0)) return;
+  if (found.length) throw new NotTestedError(ORDER_BUTTON_HIDDEN);
+  throw new StepError(NO_ORDER_BUTTON);
+}
 
 export const woocommercePreset: PresetBuilder = (options, { lang }) => {
   const shopPath = optStr(options, 'shopPath') ?? '/shop/';
@@ -1066,12 +1519,29 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
             name: 'Cart items visible',
             custom: async (ctx) => {
               if (runOf(ctx).checkoutUrl) return;
+              const asked = String(ctx.info.cartUrl);
               const items = locate(ctx.page, CART_ITEMS);
               const deadline = Date.now() + ctx.timeoutMs;
               let empty = 0;
+              let loginSince = 0;
+              let cutOff = false;
               while (Date.now() < deadline) {
                 if (await items.isVisible().catch(() => false)) {
                   runOf(ctx).cartNotice = await errorNotice(ctx);
+                  return;
+                }
+                // The shop itself has confirmed the product, so its login page here is a rule and not a fault.
+                const inPlace = !cutOff && (await ctx.page.evaluate(asksToLogInInPage, null).catch(() => false));
+                loginSince = inPlace ? loginSince || Date.now() : 0;
+                if ((loginSince && Date.now() - loginSince >= LOGIN_STAYS_MS) || (await ctx.page.evaluate(asksToLogInInPage, asked).catch(() => false))) {
+                  await assertNoErrorPage(ctx);
+                  if (inPlace) {
+                    const sent = await siteRequest(ctx, ctx.page.url());
+                    // The rest of such a page may have been the cart.
+                    cutOff = !(await finishedByServer(sent, passwordField));
+                    if (cutOff) continue;
+                  }
+                  runOf(ctx).cartAsksLogin = true;
                   return;
                 }
                 // The shop has just confirmed the product. A moment of "empty" while the page is still being drawn is normal.
@@ -1079,7 +1549,7 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                 if (empty > 5) throw new StepError('The cart page is empty although the product was added: the cart session was lost (often page caching on cart/checkout or a cookie problem)');
                 await ctx.page.waitForTimeout(400);
               }
-              throw new StepError(`Element not visible after ${formatDuration(ctx.timeoutMs)}: product in the cart`);
+              throw (await passwordProtected(ctx)) ?? new StepError(`Element not visible after ${formatDuration(ctx.timeoutMs)}: product in the cart`);
             },
           },
         ],
@@ -1090,10 +1560,20 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
           {
             name: 'Checkout page opens',
             custom: async (ctx) => {
+              if (runOf(ctx).cartAsksLogin && !checkoutPath) {
+                ctx.info.loginRequired = true;
+                throw new NotTestedError(LOGIN_REQUIRED);
+              }
               const url = checkoutPath ? resolveUrl(ctx.baseUrl, checkoutPath) : (runOf(ctx).checkoutUrl ?? (await findCheckoutUrl(ctx)));
               watchOrderReview(ctx);
-              const failedBefore = ctx.failedRequests().length;
-              const response = await openPage(ctx, url, ctx.timeoutMs);
+              runOf(ctx).failedBefore = ctx.failedRequests().length;
+              const response = await openPage(ctx, url, ctx.timeoutMs).catch((e: unknown) => {
+                // Without the button nothing tells where the checkout is, and the usual address was only a guess.
+                // A plugin that takes the button away until a minimum is reached says so in the cart.
+                if (!runOf(ctx).addressGuessed || ctx.lastStatus() !== 404) throw e;
+                const why = runOf(ctx).cartNotice;
+                throw why ? cartRefused(why) : new NotTestedError(NO_WAY_TO_CHECKOUT);
+              });
               // The block checkout renders asynchronously: wait for the form, the empty-cart state,
               // the "log in first" state or a refused cart, whichever shows up.
               const outcome = await Promise.race([
@@ -1101,6 +1581,8 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                 locate(ctx.page, EMPTY_CART).waitFor({ state: 'visible', timeout: ctx.timeoutMs }).then(() => 'empty', () => 'unknown'),
                 ctx.page.waitForFunction(loginRequiredInPage, undefined, { timeout: ctx.timeoutMs }).then((found) => found.jsonValue(), () => 'unknown'),
                 ctx.page.waitForFunction(cartRefusedInPage, undefined, { timeout: ctx.timeoutMs }).then(() => 'refused', () => 'unknown'),
+                ctx.page.waitForFunction(asksToLogInInPage, url, { timeout: ctx.timeoutMs }).then(() => 'login-page', () => 'unknown'),
+                loginInPlace(ctx).then((asked) => (asked ? 'login-in-place' : 'unknown')),
               ]);
               if (outcome === 'empty') {
                 throw new StepError('Checkout sent us back to an empty cart: the cart session was lost (often page caching on cart/checkout or a cookie problem)');
@@ -1108,14 +1590,15 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
               // Far down a long page the error-page check would not look for it: name it here.
               if (outcome === 'php-fatal') throw new StepError('Page shows an error: PHP fatal error');
               // A members-only or wholesale shop is healthy: say what a guest cannot see instead of failing.
-              if (outcome === 'login') {
+              if (outcome === 'login' || outcome === 'login-page' || outcome === 'login-in-place') {
                 // A crashed page can still print a login form: an error page is a fault, whatever else it shows.
                 await assertNoErrorPage(ctx);
                 // WooCommerce ends the classic checkout with its "log in first" sentence, and so does
                 // a page that died at that spot with a message. Only the first one was sent to the
                 // end. The block checkout says it with a prompt of its own, which nothing else prints.
                 const blockPrompt = (await ctx.page.locator('.wc-block-must-login-prompt').count()) > 0;
-                if (!blockPrompt && !(await finishedByServer(response, CHECKOUT_WRAPPER))) throw new StepError(CUT_OFF);
+                if (outcome === 'login-in-place' && !(await finishedByServer(response, passwordField))) throw new StepError(CUT_OFF);
+                if (outcome === 'login' && !blockPrompt && !(await finishedByServer(response, checkoutWrapper))) throw new StepError(CUT_OFF);
                 ctx.info.loginRequired = true;
                 throw new NotTestedError(LOGIN_REQUIRED);
               }
@@ -1124,11 +1607,11 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                 const why = said(((await readCart(ctx))?.cart?.errors ?? []).map((e) => e.message)) ?? runOf(ctx).cartNotice;
                 // Without a reason nobody can tell a rule of the shop from a fault.
                 if (!why) throw new StepError('Checkout refuses the cart: it says there are problems with the items in it');
-                throw new NotTestedError(`The shop does not accept this cart at checkout: "${why.replace(/[.\s]+$/, '')}". Set productUrl to a product that can be bought on its own, for example a more expensive one.`);
+                throw cartRefused(why);
               }
               if (outcome === 'unknown') {
                 await assertNoErrorPage(ctx);
-                throw await missingForm(ctx, failedBefore);
+                throw await missingForm(ctx);
               }
             },
           },
@@ -1151,7 +1634,7 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
               if (!(await inLaterStep(ctx, EMAIL_FIELD))) await assertNotCovered(ctx, locate(ctx.page, EMAIL_FIELD), 'email field of the checkout', ctx.timeoutMs);
             },
           },
-          ...(payment ? [] : [orderButtonFree, deliveryKnown]),
+          ...(payment ? [] : [orderButtonFree, nothingUnsure]),
         ],
       },
       payment
@@ -1165,38 +1648,12 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                   if (ctx.info.freeOrder) {
                     throw new NotTestedError('The cart total is zero, so checkout asks for no payment. Set productUrl to a paid product to check the payment methods.');
                   }
-                  if ((await waitForPart(ctx, PAYMENT_METHODS)) === 'missing') {
-                    if ((await ctx.page.locator(PAYMENT_METHOD_ITEMS).count()) > 0) throw new NotTestedError(PAYMENT_HIDDEN);
-                    throw new StepError('Payment methods section did not appear on checkout');
-                  }
-                  // Classic and block checkouts both render a notice when no gateway is usable.
-                  const text = await pageText(ctx);
-                  if (
-                    (await ctx.page.locator('.wc-block-checkout__no-payment-methods-notice').isVisible().catch(() => false)) ||
-                    /no (available )?payment methods( available)?|δεν υπάρχουν διαθέσιμοι τρόποι πληρωμής/i.test(text)
-                  ) {
-                    throw new StepError('Checkout says there are no available payment methods');
-                  }
-                  // Block checkouts load payment methods asynchronously: give them the step timeout.
-                  const deadline = Date.now() + ctx.timeoutMs;
-                  // Count real methods only: the block's heading and loading placeholders are not one.
-                  let methods = 0;
-                  let refusals = 0;
-                  while (Date.now() < deadline) {
-                    if (await ctx.page.locator('.wc-block-checkout__no-payment-methods-notice').isVisible().catch(() => false)) {
-                      throw new StepError('Checkout says there are no available payment methods');
-                    }
-                    methods = await ctx.page.locator(PAYMENT_METHOD_ITEMS).count();
-                    // A checkout offering only express payments (Apple Pay, Google Pay, PayPal buttons) is fine too.
-                    if (methods === 0 && (await ctx.page.locator('.wc-block-components-express-payment').isVisible().catch(() => false))) methods = 1;
-                    if (methods > 0) break;
-                    // The classic checkout says it in the list itself, in the language of the shop. The list is
-                    // drawn again once the totals are there, so it has to stay like that for a moment.
-                    refusals = (await ctx.page.locator('#payment .wc_payment_methods > li').count()) > 0 ? refusals + 1 : 0;
-                    if (refusals > 5) throw new StepError('Checkout says there are no available payment methods');
-                    await ctx.page.waitForTimeout(400);
-                  }
-                  if (methods === 0) throw new StepError('Checkout shows no payment method to choose');
+                  await waitForMethods(ctx).catch(async (e: unknown) => {
+                    // What a shop offers can depend on where the customer lives.
+                    if (!(e instanceof StepError) || !(await methodsNeedAddress(ctx))) throw e;
+                    await openPage(ctx, ctx.page.url(), ctx.timeoutMs);
+                    await waitForMethods(ctx);
+                  });
                   const texts = (selector: string) => ctx.page.locator(selector).allInnerTexts().catch(() => [] as string[]);
                   const blockLabels = '.wc-block-checkout__payment-method .wc-block-components-radio-control__label';
                   // The fields a method shows ("Card number", instalments) have labels too: they name no method.
@@ -1227,9 +1684,10 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                   }
                 },
               },
-              { name: 'Place-order button present (not clicked)', custom: (ctx) => see(ctx, PLACE_ORDER) },
+              ...(paymentMemory ? [readOffer] : []),
+              { name: 'Place-order button present (not clicked)', custom: seeOrderButton },
               orderButtonFree,
-              deliveryKnown,
+              nothingUnsure,
               ...(paymentMemory ? [rememberPayments(expectPayments, deliverTo)] : []),
             ],
           }

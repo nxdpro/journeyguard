@@ -85,7 +85,7 @@ describe('alerts of a shop that requires login before checkout', () => {
       }
       assert.deepEqual(events(), ['failure', 'recovery', 'failure', 'recovery']);
       for (const closing of [received[1]!, received[3]!]) {
-        assert.match(closing.title, /the checkout page loads again and asks customers to log in/);
+        assert.match(closing.title, /the cart or the checkout page loads again and asks customers to log in/);
         assert.doesNotMatch(`${closing.title}\n${closing.text}`, /working again/, 'nobody looked behind the login');
         assert.match(closing.text!, /Checkout: Not tested/, 'the message says how far the check got');
         assert.match(closing.text!, /JourneyGuard cannot test beyond the login\./);
@@ -95,6 +95,23 @@ describe('alerts of a shop that requires login before checkout', () => {
       await engine.runAll();
       await engine.runAll();
       assert.deepEqual(events().slice(4), ['untested']);
+    });
+  });
+
+  test('only the cart page asks for a login: the notice and the reminder say nothing about the checkout page, which was never opened', async () => {
+    await withAlerts(async (engine, received) => {
+      shop.setMode('none');
+      await engine.runAll();
+      shop.setMode('login-in-place-cart');
+      const [run] = await engine.runAll();
+      assert.equal(run!.hints[0]!.id, 'login-required');
+      assert.match(run!.hints[0]!.detail, /^The cart or the checkout page asks a guest to log in\./);
+      await aDayLater(engine);
+      await engine.runAll();
+      assert.deepEqual(received.map((r) => r.event), ['login-started', 'untested']);
+      assert.match(received[0]!.text!, /The cart or the checkout page now asks a guest to log in\./);
+      assert.match(received[1]!.text!, /open the cart and the checkout, and look at them/);
+      for (const r of received) assert.doesNotMatch(r.text!, /in place of the checkout form|not shown the checkout form|the checkout page may be broken|behind the login/);
     });
   });
 
@@ -113,7 +130,7 @@ describe('alerts of a shop that requires login before checkout', () => {
       assert.deepEqual(events(), ['failure', 'login-started']);
       assert.match(received[1]!.title, /the checkout can no longer be tested/);
       assert.match(received[1]!.text!, /can no longer be confirmed as fixed/);
-      assert.match(received[1]!.text!, /Either you switched guest checkout off yourself: then nothing is wrong, .* Or you did not: then the checkout page may be broken/);
+      assert.match(received[1]!.text!, /Either you closed that page to guests yourself, in the settings of the shop or with a plugin: then nothing is wrong, .* Or you did not: then that page may be broken/);
       assert.doesNotMatch(received[1]!.text!, /Until the last check|could reach|Nothing is broken/, 'the last checkout test failed: no claim that a guest got through');
       const closed = await state();
       assert.deepEqual([closed.alerted, closed.failedStage, closed.failingSince, closed.loginStage], [undefined, undefined, undefined, 'Checkout']);
@@ -123,7 +140,7 @@ describe('alerts of a shop that requires login before checkout', () => {
       shop.setMode('login-required');
       await engine.runAll();
       assert.deepEqual(events(), ['failure', 'login-started', 'failure', 'recovery']);
-      assert.match(received[3]!.title, /the checkout page loads again and asks customers to log in/);
+      assert.match(received[3]!.title, /the cart or the checkout page loads again and asks customers to log in/);
       assert.doesNotMatch(received[3]!.title, /working again/);
       // The login reminder still follows, once, a day later.
       await aDayLater(engine);
@@ -196,7 +213,7 @@ describe('alerts of a shop that requires login before checkout', () => {
       await engine.runAll(); // already told: no repeat
       assert.deepEqual(received.map((r) => r.event), ['untested']);
       assert.match(received[0]!.title, /only checked up to the checkout login/);
-      assert.match(received[0]!.text!, /Checked on every run: the website, the products and the cart/);
+      assert.match(received[0]!.text!, /Checked on every run: the website, the products and adding to the cart/);
       assert.doesNotMatch(received[0]!.text!, /Nothing is broken/);
       assert.doesNotMatch(received[0]!.text!, /could not be tested for a while|Let the monitor through|failed/i);
       // The owner opens the checkout to guests again: checked in full, and still no alert of any kind.

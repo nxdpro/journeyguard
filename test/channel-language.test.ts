@@ -235,8 +235,8 @@ describe('every message of the table reaches each channel in its own language', 
       await t.play('pass, login, +2d, login');
       const { en, es } = take();
       assert.deepEqual(en.map((m) => m.event), ['login-started', 'untested']);
-      assert.equal(en[0]!.hints[0]!.title, 'Checkout is for logged-in customers only');
-      assert.equal(es[0]!.hints[0]!.title, 'El proceso de compra es solo para clientes con sesión iniciada');
+      assert.equal(en[0]!.hints[0]!.title, 'The checkout asks visitors to log in');
+      assert.equal(es[0]!.hints[0]!.title, 'El proceso de compra pide a los visitantes que inicien sesión');
       await t.reset();
       await t.play('blocked:Checkout, +2d, blocked:Checkout');
       assert.match(take().en[0]!.text, /Checkout: A firewall stopped the check\./);
@@ -249,8 +249,8 @@ describe('every message of the table reaches each channel in its own language', 
       await t.play('pass, pass, pass, no-card, no-card');
       const { el, en, es } = take();
       assert.deepEqual([el, en, es].map((l) => l.map((m) => m.event)), [['payment-change'], ['payment-change'], ['payment-change']]);
-      for (const [m] of [el, en, es]) assert.match(m!.text, /«Card»[\s\S]*Cash on delivery/);
-      assert.match(en[0]!.title, /«Card» is no longer offered at checkout/);
+      for (const [m] of [el, en, es]) assert.match(m!.text, /[«“]Card[»”][\s\S]*Cash on delivery/);
+      assert.match(en[0]!.title, /“Card” is no longer offered at checkout/);
       assert.match(es[0]!.text, /Se ofrecen ahora: Cash on delivery/);
       assert.deepEqual([en[0]!.stages[3]!.name, es[0]!.stages[3]!.name], ['Checkout', 'Proceso de compra']);
     });
@@ -262,7 +262,7 @@ describe('every message of the table reaches each channel in its own language', 
       assert.deepEqual(await t.play('@02:00, fail:Checkout, @03:00, pass, @08:00, pass'), ['-', '-', 'quiet-outage+quiet-outage+quiet-outage']);
       const { el, en, es } = take();
       assert.match(el[0]!.title, /δεν λειτουργούσε από 02:00 έως 03:00/);
-      assert.match(en[0]!.title, /«Shop checkout \(WooCommerce\)» did not work from 02:00 to 03:00, during your quiet hours\. It works now\./);
+      assert.match(en[0]!.title, /“Shop checkout \(WooCommerce\)” did not work from 02:00 to 03:00, during your quiet hours\. It works now\./);
       assert.match(es[0]!.title, /«Compra en la tienda \(WooCommerce\)» no funcionó de 02:00 a 03:00/);
     }, { timezone: 'Europe/Athens', quietHours: '23:00-08:00' });
   });

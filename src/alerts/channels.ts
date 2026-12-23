@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import nodemailer from 'nodemailer';
 import type { AlertConfig } from '../types.js';
 import type { AlertMessage } from './message.js';
-import { redact, truncate } from '../util.js';
+import { clean, redact, truncate } from '../util.js';
 
 /**
  * How long a channel may take to answer. Checks and messages of all sites wait in one queue, so an
@@ -84,19 +84,27 @@ async function post(url: string, limitMs: number, init: RequestInit): Promise<Re
 async function check(res: Response, channel: string, cfg: AlertConfig): Promise<void> {
   if (res.ok) return;
   // Secrets go before the text is cut: half a secret would no longer be recognised.
-  throw new Error(`${channel} responded HTTP ${res.status}: ${truncate(withoutSecrets(await res.text().catch(() => ''), cfg), 200)}`);
+  const said = (await res.text().catch(() => '')).slice(0, 20_000);
+  throw new Error(`${channel} responded HTTP ${res.status}: ${truncate(clean(withoutSecrets(said, cfg)), 200)}`);
+}
+
+/** As many lines as fit: every tag is closed on its own line, so none is cut in the middle. */
+function wholeLines(html: string, max: number): string {
+  if (html.length <= max) return html;
+  return `${html.slice(0, html.lastIndexOf('\n', max - 2))}\n…`;
 }
 
 export async function sendTelegram(cfg: AlertConfig, msg: AlertMessage, limitMs = SEND_LIMIT_MS): Promise<void> {
   const base = `https://api.telegram.org/bot${cfg.botToken}`;
-  await check(
-    await post(`${base}/sendMessage`, limitMs, {
+  const send = (text: string, extra = {}) =>
+    post(`${base}/sendMessage`, limitMs, {
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: cfg.chatId, text: truncate(msg.telegramHtml, 4000), parse_mode: 'HTML', disable_web_page_preview: true }),
-    }),
-    'Telegram',
-    cfg,
-  );
+      body: JSON.stringify({ chat_id: cfg.chatId, text, ...extra, disable_web_page_preview: true }),
+    });
+  let res = await send(wholeLines(msg.telegramHtml, 4000), { parse_mode: 'HTML' });
+  // It refuses a text whose markup it does not understand, now and on every later run. Without markup there is nothing to refuse.
+  if (res.status === 400) res = await send(truncate(msg.text, 4000));
+  await check(res, 'Telegram', cfg);
   // The text alert has been delivered; the screenshot is a bonus, so its failure must not make
   // the whole alert count as failed (that would resend the text on the next run).
   const photo = await screenshotBlob(msg);
@@ -108,8 +116,11 @@ export async function sendTelegram(cfg: AlertConfig, msg: AlertMessage, limitMs 
   }
 }
 
+/** The bar beside a message in Discord: green for good news, blue for a test, amber for what is no outage. The rest is red. */
+const COLORS: Partial<Record<AlertMessage['kind'], number>> = { recovery: 0x15803d, 'monitor-recovered': 0x15803d, test: 0x2563eb, 'payment-change': 0xb45309, untested: 0xb45309, 'login-started': 0xb45309 };
+
 export async function sendDiscord(cfg: AlertConfig, msg: AlertMessage, limitMs = SEND_LIMIT_MS): Promise<void> {
-  const color = msg.kind === 'recovery' ? 0x15803d : msg.kind === 'test' ? 0x2563eb : msg.kind === 'payment-change' ? 0xb45309 : 0xb91c1c;
+  const color = COLORS[msg.kind] ?? 0xb91c1c;
   const photo = await screenshotBlob(msg);
   const payload = {
     username: 'JourneyGuard',
@@ -144,7 +155,8 @@ export async function sendSlack(cfg: AlertConfig, msg: AlertMessage, limitMs = S
   await check(
     await post(cfg.webhookUrl!, limitMs, {
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: truncate(msg.text, 3000) }),
+      // In Slack's own markup <!channel> calls everybody and <https://...|text> is a link. Escaped after the cut, so that no "&amp;" is halved.
+      body: JSON.stringify({ text: truncate(msg.text, 3000).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }),
     }),
     'Slack',
     cfg,

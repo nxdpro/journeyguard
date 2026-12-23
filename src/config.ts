@@ -4,9 +4,9 @@ import { parseEnv } from 'node:util';
 import { parseDocument } from 'yaml';
 import type { AlertConfig, Config, JourneyConfig, Language, MaintenanceWindow, Settings, SiteConfig, Step } from './types.js';
 import { STEP_ACTIONS } from './types.js';
-import { asText, closest, deepInterpolate, parseDuration } from './util.js';
+import { closest, deepInterpolate, isPrivateHost, looksSecret, parseDuration, quoted, repeated } from './util.js';
 import { addressNotes, PRESET_NAMES, PRESET_OPTIONS, optInElsewhere, uselessOptions } from './presets/index.js';
-import { destinationKey, looksSecret } from './alerts/routing.js';
+import { destinationKey } from './alerts/routing.js';
 import { FEW_FREE_MINUTES, freeMinutes, hoursText, isTimeZone, looksSwapped, looksSwappedQuiet, parseQuietHours, parseRemindEvery, parseWindow, windowLength, windowText, quietRange } from './timewindow.js';
 import { VERSION } from './version.js';
 
@@ -51,7 +51,7 @@ function normalizeHeaders(value: unknown, where: string, problems: string[]): Re
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(value)) {
     if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k)) {
-      problems.push(`${where}: "${k}" is not a valid header name`);
+      problems.push(`${where}: ${repeated(k) ?? 'one of the names'} is not a valid header name`);
       continue;
     }
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
@@ -102,17 +102,11 @@ function validateStep(step: unknown, where: string, problems: string[]): void {
   }
 }
 
+export { isPrivateHost };
+
 const INBOX_KEYS = ['host', 'port', 'user', 'password', 'folder', 'tls', 'wait', 'delete'];
 /** A whole value that is one variable and nothing else: no default, because a default is a password in the file. */
 const ONLY_A_VARIABLE = /^\$\{([A-Z0-9_]+)\}$/i;
-
-/** localhost, private address ranges and names that never leave a local network (a Docker service, *.test, *.local). */
-export function isPrivateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h === '::1' || /^(127|10)\.\d+\.\d+\.\d+$/.test(h) || /^192\.168\.\d+\.\d+$/.test(h) || /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(h)) return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(h)) return true;
-  return !h.includes(':') && (!h.includes('.') || /\.(localhost|local|test|internal|lan|home\.arpa)$/.test(h));
-}
 
 /**
  * Checks the "inbox" block of a contact-form journey and fills in its defaults.
@@ -194,7 +188,7 @@ function validateJourney(j: unknown, where: string, problems: string[], warnings
     problems.push(`${where}: set either "preset" (${PRESET_NAMES.join(', ')}) or "steps"`);
   }
   if (hasPreset && !PRESET_NAMES.includes(j.preset as string)) {
-    problems.push(`${where}.preset: unknown preset "${String(j.preset)}" (available: ${PRESET_NAMES.join(', ')})`);
+    problems.push(`${where}.preset: unknown preset${repeated(j.preset) ? ` ${quoted(j.preset)}` : ''} (available: ${PRESET_NAMES.join(', ')})`);
   }
   if (hasPreset && isObject(j.options)) warnings.push(...[...uselessOptions(j.preset as string, j.options, PRESET_OPTIONS[j.preset as string] ?? []), ...addressNotes(j.preset as string, j.options)].map((note) => `${where}.options.${note}`));
   if (!hasPreset && typeof j.name !== 'string') problems.push(`${where}: custom journeys need a "name"`);
@@ -235,8 +229,10 @@ const variableIn = (raw: unknown): string | undefined => /\$\{([A-Z0-9_]+)/i.exe
 function written(value: unknown, raw: unknown): string | undefined {
   const variable = variableIn(raw);
   const text = String(variable ? raw : value).trim();
-  return typeof value !== 'object' && !looksSecret(text) ? text : variable ? `\${${variable}}` : undefined;
+  return typeof value !== 'object' && (variable ? !looksSecret(text) : repeated(text)) ? text : variable ? `\${${variable}}` : undefined;
 }
+
+const quotedName = (name: string | undefined) => (name ? `"${name}"` : 'this entry');
 
 /**
  * A channel that is indented one level too deep ("- - type: ...", or a name with the channel below it). Known by
@@ -258,9 +254,11 @@ function validateAlert(a: unknown, where: string, problems: string[], warnings: 
   const need = (keys: string[]) => {
     for (const k of keys) {
       // A recipient whose variable is not set would be left out without a word, also when there are others.
+      // With "${SECOND:-}" the owner says that this one may be missing.
       const values = [a[k]].flat();
       const rawValues = [isObject(rawAlert) ? rawAlert[k] : undefined].flat();
-      const envVar = values.map((v, i) => (v ? undefined : variableIn(rawValues[i]))).find(Boolean);
+      const mayBeMissing = (raw: unknown) => values.length > 1 && /:-\}\s*$/.test(String(raw));
+      const envVar = values.map((v, i) => (v || mayBeMissing(rawValues[i]) ? undefined : variableIn(rawValues[i]))).find(Boolean);
       if (!envVar && values.some(Boolean)) continue;
       problems.push(
         envVar
@@ -340,7 +338,7 @@ function validateAlerts(data: Record<string, unknown>, raw: Record<string, unkno
     const rawAlert = rawList(raw, 'alerts')[i];
     if (typeof a === 'string' && looksSecret(a)) problems.push(addressAsName(`alerts[${i}]`, written(a, rawAlert)));
     else if (typeof a === 'string') {
-      problems.push(`alerts[${i}]: "${written(a, rawAlert)}" is a name, not a channel. Channels are defined here with "type:"; a name can only be used under a site's or a journey's "alerts:"`);
+      problems.push(`alerts[${i}]: ${quotedName(written(a, rawAlert))} is a name, not a channel. Channels are defined here with "type:"; a name can only be used under a site's or a journey's "alerts:"`);
     } else define(a, `alerts[${i}]`, rawAlert);
   });
   if (isObject(data.settings) && !isEmpty(data.settings.alerts)) {
@@ -397,7 +395,7 @@ function validateAlerts(data: Record<string, unknown>, raw: Record<string, unkno
     const active = journeys.filter((j) => j.owner.enabled !== false);
     const untold = active.filter((j) => !(Array.isArray(j.owner.alerts) && j.owner.alerts.length));
     if (owner.globalAlerts === false && owner.alerts === undefined && untold.length) {
-      const who = untold.length === active.length ? 'this site' : untold.map((j) => `${j.where} (${asText(j.owner.name ?? j.owner.preset)})`).join(', ');
+      const who = untold.length === active.length ? 'this site' : untold.map((j) => `${j.where}${repeated(j.owner.name ?? j.owner.preset) ? ` (${String(j.owner.name ?? j.owner.preset)})` : ''}`).join(', ');
       problems.push(`${where}: "globalAlerts: false" leaves ${who} without an alert channel. List the site's own channels under "alerts:", or write "alerts: []" if it should really stay silent`);
     }
   }
@@ -424,10 +422,10 @@ function validateAlerts(data: Record<string, unknown>, raw: Record<string, unkno
       const variable = variableIn(r.raw);
       const name = written(r.name, r.raw);
       problems.push(
-        `${r.at}: ${variable ? `the value of "${name}" is not the name of a channel` : `no channel is named "${name}"`}` +
-          (known.length
-            ? `. Named channels: ${known.join(', ')}. Give the channel a "name:" where it is defined, or define it here with "type:"`
-            : ` (no channel has a "name:" yet). Add ${variable ? 'a "name:"' : `"name: ${name}"`} to the channel where it is defined, or define it here with "type:"`),
+        `${r.at}: ${variable ? `the value of "${name}" is not the name of a channel` : `no channel is named ${name ? `"${name}"` : 'like this'}`}` +
+          (named.size
+            ? `${known.length ? `. Named channels: ${known.join(', ')}` : ''}. Give the channel a "name:" where it is defined, or define it here with "type:"`
+            : ` (no channel has a "name:" yet). Add ${variable || !name ? 'a "name:"' : `"name: ${name}"`} to the channel where it is defined, or define it here with "type:"`),
       );
     }
   }
@@ -492,7 +490,7 @@ function warnUnknownKeys(raw: Record<string, unknown>, warnings: string[]): void
               : kind === 'channel' && KNOWN_KEYS.site.includes(key)
                 ? 'it is set per site or for all sites, not per channel'
                 : `known: ${known.join(', ')}`;
-      const shown = looksSecret(key) ? 'a key that looks like an address or a token' : key;
+      const shown = repeated(key) ? key : 'a key that looks like an address, a token or a password';
       warnings.push(`${where}${shown}: ignored, there is no such setting here (${advice})`);
     }
   };
@@ -565,7 +563,7 @@ function validateTimes(data: Record<string, unknown>, settings: Settings, proble
   const timeZone = (value: unknown): string | undefined => {
     if (isEmpty(value)) return undefined;
     const name = typeof value === 'string' ? value.trim() : value;
-    if (!isTimeZone(name)) throw new Error(`"${asText(value)}" is not a time zone name; use an IANA name such as Europe/Athens, Europe/Nicosia, Europe/Madrid or UTC`);
+    if (!isTimeZone(name)) throw new Error(`${quoted(value)} is not a time zone name; use an IANA name such as Europe/Athens, Europe/Nicosia, Europe/Madrid or UTC`);
     return name;
   };
 
@@ -739,7 +737,16 @@ export function normalizeConfig(raw: unknown, env: NodeJS.ProcessEnv = process.e
           const u = new URL(s.url);
           if (!['http:', 'https:'].includes(u.protocol)) problems.push(`${where}.url: must start with http:// or https://`);
         } catch {
-          problems.push(`${where}.url: "${s.url}" is not a valid URL`);
+          // A slip in an address has a dot or a slash in it. Anything else got here by mistake, and may be a password.
+          problems.push(`${where}.url: ${/[./]/.test(s.url) ? quoted(s.url) : 'this value'} is not a valid URL`);
+        }
+      }
+      // An unset variable (interval: ${INTERVAL}) has always been a mistake here, a key without a value never.
+      if (s.interval !== undefined && s.interval !== null) {
+        try {
+          parseDuration(s.interval as string, 'interval');
+        } catch (e) {
+          problems.push(`${where}.interval: ${(e as Error).message}`);
         }
       }
       s.headers = normalizeHeaders(s.headers, `${where}.headers`, problems);

@@ -19,10 +19,10 @@ A setting or a preset option that JourneyGuard does not know, such as `quitHours
 | `language` | `en` | `en`, `el` or `es`: the report language. Stage names, diagnosis, dashboard, reports and alerts. An alert channel can have [its own](alerts.md#language-of-the-messages). |
 | `remindEvery` | `24h` | How often the alert is repeated while a journey stays broken: hours or days, at least `1h`, or `off`. At most once a week after the first week. A site and a journey can have their own. See [reminders](alerts.md#reminders-while-something-stays-broken). |
 | `quietHours` | – | Hours in which messages wait, e.g. `23:00-08:00`, or `{ from: "23:00", to: "08:00", failures: send }` to let new problems through. A site can have its own, or `off`. Needs `timezone`. See [quiet hours](alerts.md#quiet-hours). |
-| `timezone` | – | The time zone of `quietHours`, of [`maintenance`](#maintenance) and of the times in messages, as an IANA name: `Europe/Athens`, `Europe/Nicosia`, `Europe/Madrid`, `UTC`. Required when `quietHours` or `maintenance` is used. A site can have its own. |
+| `timezone` | – | The time zone of `quietHours`, of [`maintenance`](#maintenance) and of the times in messages, on the dashboard and in the report, as an IANA name: `Europe/Athens`, `Europe/Nicosia`, `Europe/Madrid`, `UTC`. Required when `quietHours` or `maintenance` is used. A site can have its own. |
 | `dataDir` | `./journeyguard-data` | Where runs and screenshots are stored, relative to the config file. `JOURNEYGUARD_DATA_DIR` overrides it. |
 | `keepRuns` | `200` | Runs kept per journey; older ones are deleted. |
-| `headers` | `{ X-JourneyGuard: "1" }` | Extra headers on requests to the monitored site (never to third-party scripts, images or payment providers). |
+| `headers` | `{ X-JourneyGuard: "1" }` | Extra headers on requests to the monitored site (never to third-party scripts, images or payment providers; a redirect of the site itself to another domain [takes them along](firewalls.md)). |
 | `userAgentSuffix` | `JourneyGuard/<version> (+repo URL)` | Appended to a regular Chrome user agent. |
 | `viewport` | `{ width: 1366, height: 900 }` | Browser window size. |
 | `browser.headless` | `true` | Set `false` (or pass `--headed`) to watch the browser. |
@@ -56,7 +56,7 @@ sites:
     url: https://shop.example.com     # relative step URLs resolve against this
     interval: 30m                     # optional: overrides settings.interval for this site
     headers:                          # optional: extra headers for this site only
-      X-Monitor-Token: ${SHOP_MONITOR_TOKEN}   # sent to this site (and its www. variant), never to third parties
+      X-Monitor-Token: ${SHOP_MONITOR_TOKEN}   # sent to this site (and its www. variant), not to third-party scripts
     alerts: [Client A]                # optional: more channels for this site's alerts (names, or full channels)
     globalAlerts: true                # optional: false leaves the global channels out for this site
     remindEvery: 12h                  # optional: overrides settings.remindEvery for this site
@@ -174,7 +174,7 @@ History and alert state are stored per journey under a stable id: the journey's 
 
 Every step has exactly one action. Optional on every step: `name` (label in reports), `timeout` (e.g. `10s`), `optional: true` (a failure becomes a warning).
 
-Selectors are [Playwright selectors](https://playwright.dev/docs/other-locators): CSS, `text=...`, `role=button[name="Buy"]`, etc. Wherever a selector is accepted you may give a **list of alternatives**. JourneyGuard uses the first element on the page that matches any of them (page order, not list order), so list alternatives for the same element, for example the classic and the block-theme version of a button. This keeps journeys working across theme changes.
+Selectors are [Playwright selectors](https://playwright.dev/docs/other-locators): CSS, `text=...`, `role=button[name="Buy"]`, etc. Wherever a selector is accepted you may give a **list of alternatives**. JourneyGuard uses the first visible element on the page that matches any of them (page order, not list order), so list alternatives for the same element, for example the classic and the block-theme version of a button. This keeps journeys working across theme changes.
 
 | Step | Example | Passes when |
 |---|---|---|

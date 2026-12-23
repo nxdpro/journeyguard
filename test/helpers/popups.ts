@@ -9,4 +9,4 @@ const SIDE_CART = `<div id="side-cart" style="position:fixed;inset:0;z-index:999
 <script>document.querySelector('.remove-from-cart').addEventListener('click',function(e){e.preventDefault();document.getElementById('side-cart').remove();});</script>`;
 
 /** The page with such a window in front, when the shop is in that mode. */
-export const withPopup = (page: string, mode: string) => (mode === 'popup' ? page.replace('</body>', `${OFFER}</body>`) : mode === 'side-cart' ? page.replace('</body>', `${SIDE_CART}</body>`) : page);
+export const withPopup = (page: string, mode: string) => (mode.startsWith('popup') ? page.replace('</body>', `${OFFER}</body>`) : mode === 'side-cart' ? page.replace('</body>', `${SIDE_CART}</body>`) : page);

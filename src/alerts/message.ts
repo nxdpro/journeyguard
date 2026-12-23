@@ -1,9 +1,9 @@
 import type { Language, PaymentMethod, RunResult } from '../types.js';
 import type { RememberedMethod } from '../payments.js';
-import { clockTime, dateTime, humanDuration, localizeError, localizeWarnings, STATUS_ICON, statusLabel, t } from '../i18n.js';
+import { clockTime, dateTime, humanDuration, inQuotes, localizeError, localizeWarnings, statusLabel, t, STATUS_ICON } from '../i18n.js';
 import type { QuietOutage } from '../store.js';
 import { wallMinutes } from '../timewindow.js';
-import { escapeHtml } from '../util.js';
+import { clean, escapeHtml, truncate } from '../util.js';
 
 export type AlertKind = 'failure' | 'recovery' | 'test' | 'monitor' | 'monitor-recovered' | 'untested' | 'login-started' | 'payment-change' | 'reminder' | 'worse';
 
@@ -64,9 +64,28 @@ function quietOutageFacts(run: RunResult, lang: Language, outage: NonNullable<Me
   return `${what}${outage.inQuietHours ? t(lang, 'duringQuietHours') : ''}.`;
 }
 
+/**
+ * How much of a text from the shop goes into a message. The chat services take about 4,000 characters, and
+ * an error can hold an address or a list as long as the shop likes. The dashboard shows more.
+ */
+const LONGEST_TEXT = 600;
+const LONGEST_LABEL = 100;
+/** Labels in a row, for a title or a list. */
+const labels = (list: string[], max: number) => truncate(list.join(', '), max);
+/** An error or a reason in the reader's language: known by its words first, shortened afterwards. */
+const inShort = (text: string | undefined, lang: Language) => truncate(localizeError(clean(text ?? ''), lang), LONGEST_TEXT);
+
+/** Names stand in the title, the one line of a message that is never left out. */
 export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, opts: MessageOptions = {}): AlertMessage {
+  // A stored run can be older than one of the names, and an alert never fails for that.
+  const short = (name: string) => name && truncate(name, LONGEST_LABEL);
+  const named = { ...run, siteName: short(run.siteName), journeyName: short(run.journeyName) };
+  return { ...compose(named, kind, lang, opts), run };
+}
+
+function compose(run: RunResult, kind: AlertKind, lang: Language, opts: MessageOptions): AlertMessage {
   const icon = kind === 'recovery' || kind === 'monitor-recovered' ? '✅' : kind === 'reminder' ? '⏰' : kind === 'test' ? '🔔' : kind === 'monitor' ? '⚠️' : '❌';
-  // A login shop whose checkout page loads again and asks for a login was not seen "working again":
+  // A login shop whose cart or checkout page loads again and asks for a login was not seen "working again":
   // nobody looked behind the login. Its closing message says what was seen and no more.
   const loginBack = kind === 'recovery' && opts.loginBack === true;
   const downFor = opts.downForMs ? humanDuration(opts.downForMs, lang) : undefined;
@@ -105,12 +124,14 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
   if (kind === 'payment-change' && opts.payments) {
     // Only the owner knows whether the method was removed on purpose: say what was seen, then both
     // readings side by side. The journey itself did not fail.
-    const { gone, names, offered } = opts.payments;
-    const title2 = `⚠️ ${run.siteName}: ${t(lang, gone.length > 1 ? 'paymentsGone' : 'paymentGone').replace('{methods}', () => names.map((n) => `«${n}»`).join(', '))}`;
+    const { gone } = opts.payments;
+    const names = opts.payments.names.map((n) => truncate(clean(n), LONGEST_LABEL));
+    const offered = opts.payments.offered.map((o) => ({ ...o, label: truncate(clean(o.label), LONGEST_LABEL) }));
+    const title2 = `⚠️ ${run.siteName}: ${t(lang, gone.length > 1 ? 'paymentsGone' : 'paymentGone').replace('{methods}', () => labels(names.map((n) => inQuotes(lang, n)), 300))}`;
     const seen = gone.map((g, i) =>
       t(lang, 'paymentLastSeen').replace(/\{(\w+)\}/g, (_, k) => ({ method: names[i], runs: g.runs, date: dateTime(g.lastSeen, lang, opts.timezone), missing: g.missing })[k as string] + ''),
     );
-    const now = `${t(lang, 'paymentsOffered')}: ${offered.map((o) => (o.isNew ? `${o.label} (${t(lang, 'paymentNew')})` : o.label)).join(', ')}`;
+    const now = `${t(lang, 'paymentsOffered')}: ${labels(offered.map((o) => (o.isNew ? `${o.label} (${t(lang, 'paymentNew')})` : o.label)), LONGEST_TEXT)}`;
     const detail = [[...seen, now].join('\n'), t(lang, 'paymentReadings'), t(lang, 'paymentNotice')].join('\n\n');
     return {
       kind,
@@ -125,14 +146,17 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
   if (kind === 'untested') {
     // The journey has been "not tested" for a long time: say why, so the owner can let the monitor through.
     const stage = run.stages.find((s) => s.status === 'not_tested' && s.reason) ?? run.stages.find((s) => s.reason);
-    const why = stage ? `${stage.name}: ${localizeError(stage.reason ?? '', lang)}` : '';
+    const why = stage ? `${stage.name}: ${inShort(stage.reason, lang)}` : '';
     const hint = run.hints[0];
     // A shop that sells to logged-in customers only is not blocking the monitor: "let the monitor
     // through" would send its owner looking for a fault that is not there. The text says what was
     // checked and what cannot be, never that nothing is broken: behind the login nobody looked.
     // The same goes for a shop that hides its prices from visitors.
-    const wording = run.hints.some((h) => h.id === 'login-required') ? 'untestedLogin' : run.hints.some((h) => h.id === 'prices-hidden') ? 'untestedPrices' : undefined;
-    const title2 = `${wording ? 'ℹ️' : '⚠️'} ${run.siteName}: ${t(lang, wording ?? 'untested').replace('{journey}', run.journeyName)}`;
+    // A shop whose lists are empty has perhaps lost its products: that is the news, and not that a check is held up.
+    const wordings = { 'login-required': 'untestedLogin', 'prices-hidden': 'untestedPrices', 'no-products': 'untestedEmpty' } as const;
+    const known = (Object.keys(wordings) as (keyof typeof wordings)[]).find((id) => run.hints.some((h) => h.id === id));
+    const wording = known && wordings[known];
+    const title2 = `${wording && wording !== 'untestedEmpty' ? 'ℹ️' : '⚠️'} ${run.siteName}: ${t(lang, wording ?? 'untested').replace('{journey}', run.journeyName)}`;
     const detail = wording
       ? t(lang, `${wording}Detail`)
       : [t(lang, 'untestedDetail'), why, hint ? `${hint.title}: ${hint.detail}` : ''].filter(Boolean).join('\n\n');
@@ -146,7 +170,7 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
     };
   }
   if (kind === 'monitor' || kind === 'monitor-recovered') {
-    const detail = kind === 'monitor' ? `${t(lang, 'monitorDownDetail')}\n${run.monitorError ?? ''}` : t(lang, 'monitorUpDetail');
+    const detail = kind === 'monitor' ? `${t(lang, 'monitorDownDetail')}\n${truncate(clean(run.monitorError ?? ''), LONGEST_TEXT)}` : t(lang, 'monitorUpDetail');
     return {
       kind,
       title,
@@ -159,13 +183,14 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
 
   const stageLines = run.stages.map((s) => `${STATUS_ICON[s.status]} ${s.name}: ${statusLabel(lang, s.status)}`);
   const failed = run.stages.find((s) => s.status === 'failed');
+  const error = inShort(failed?.error, lang);
   // "Working again" with a warning left (the test message landed in spam) must say what the warning is.
   // A warning that has no text in the reader's language is left out: the stage list still shows it.
   const notes: string[] = [];
   if (kind === 'recovery') {
     for (const s of run.stages) {
-      const warning = s.status === 'warning' ? localizeWarnings(s.reason ?? '', lang) : undefined;
-      if (warning) notes.push(`${STATUS_ICON.warning} ${s.name}: ${warning}`);
+      const warning = s.status === 'warning' ? localizeWarnings(clean(s.reason ?? ''), lang) : undefined;
+      if (warning) notes.push(`${STATUS_ICON.warning} ${s.name}: ${truncate(warning, LONGEST_TEXT)}`);
     }
   }
   const hint = run.hints[0];
@@ -181,7 +206,7 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
   const lines = [title, run.siteUrl, ''];
   if (intro.length) lines.push(...intro, '');
   lines.push(...stageLines);
-  if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${localizeError(failed.error ?? '', lang)}`);
+  if (failed) lines.push('', `${t(lang, 'failedAt')}: ${failed.name}`, `${t(lang, 'error')}: ${error}`);
   if (notes.length) lines.push('', ...notes);
   if (hint && kind !== 'recovery') lines.push('', `${t(lang, 'likelyCause')}: ${hint.title}`, hint.detail);
   if (loginBack) lines.push('', t(lang, 'loginBackDetail'));
@@ -192,7 +217,7 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
   const tg = [`<b>${escapeHtml(title)}</b>`, escapeHtml(run.siteUrl), ''];
   if (intro.length) tg.push(...intro.map(escapeHtml), '');
   tg.push(...stageLines.map(escapeHtml));
-  if (failed) tg.push('', `<b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}`, `<code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code>`);
+  if (failed) tg.push('', `<b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}`, `<code>${escapeHtml(error)}</code>`);
   if (notes.length) tg.push('', ...notes.map(escapeHtml));
   if (hint && kind !== 'recovery') tg.push('', `<b>${escapeHtml(t(lang, 'likelyCause'))}:</b> ${escapeHtml(hint.title)}`, `<i>${escapeHtml(hint.detail)}</i>`);
   if (loginBack) tg.push('', escapeHtml(t(lang, 'loginBackDetail')));
@@ -212,7 +237,7 @@ ${intro.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}
         `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee">${STATUS_ICON[s.status]} ${escapeHtml(s.name)}</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${escapeHtml(statusLabel(lang, s.status))}</td></tr>`,
     )
     .join('')}</table>
-${failed ? `<p><b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}<br><code>${escapeHtml(localizeError(failed.error ?? '', lang))}</code></p>` : ''}
+${failed ? `<p><b>${escapeHtml(t(lang, 'failedAt'))}:</b> ${escapeHtml(failed.name)}<br><code>${escapeHtml(error)}</code></p>` : ''}
 ${loginBack ? `<p>${escapeHtml(t(lang, 'loginBackDetail'))}</p>` : ''}
 ${notes.map((n) => `<p>${escapeHtml(n)}</p>`).join('')}
 ${hint && kind !== 'recovery' ? `<p style="background:#fff7ed;border-left:4px solid #f59e0b;padding:10px 12px"><b>${escapeHtml(hint.title)}</b><br>${escapeHtml(hint.detail)}</p>` : ''}

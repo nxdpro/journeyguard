@@ -70,7 +70,7 @@ settings:
     password: \${JOURNEYGUARD_PASSWORD}   # kept in .env
     # publicUrl: https://monitor.example.com
 
-# Alerts fire only when a journey breaks or recovers. Secrets live in .env.
+# You hear when a journey breaks and when it works again, and once a day while it stays broken. Secrets live in .env.
 ${opts.alert ? `alerts:\n${ALERT_YAML[opts.alert.type]}` : ALERT_EXAMPLES}
 
 sites:

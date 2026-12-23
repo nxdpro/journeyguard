@@ -22,6 +22,11 @@ describe('PrestaShop preset: healthy shops', () => {
     ['Greek addresses (/καλάθι, /παραγγελία)', 'greek', {}],
     ['an account with a password is created in the checkout', 'password-needed', {}],
     ['a pinned product', 'none', { productUrl: '/6-mug-the-best-is-yet-to-come.html' }],
+    ['one product page that opens among those that crash', 'one-opens', {}],
+    ['one product page that dies', 'one-dies', {}],
+    ['one product page that never answers', 'one-hangs', {}],
+    ['one product page that a rule of the server forbids', 'one-forbidden', {}],
+    ['a theme without a closing html tag on any page', 'no-end-tag', {}],
     ['own cart and checkout addresses', 'none', { cartPath: '/cart?action=show', checkoutPath: '/order' }],
   ];
   for (const [what, mode, options] of healthy) {
@@ -82,6 +87,21 @@ describe('PrestaShop preset: each fault is caught where it is, with a hint', () 
     ['sold-out', 'Products', /No product is in stock/, 'out-of-stock'],
     // Every category was looked at.
     ['featured-only-sold-out', 'Products', /No product is in stock/, 'out-of-stock'],
+    ['product-crash', 'Products', /HTTP 500 on http:\S+\/6-mug-the-best-is-yet-to-come\.html$/, 'server-error'],
+    ['product-gone', 'Products', /HTTP 404 on http:\S+\/6-mug-the-best-is-yet-to-come\.html$/, 'not-found'],
+    ['product-blank', 'Products', /^The page is empty \(HTTP 200 on http:\S+\/6-mug-the-best-is-yet-to-come\.html\)$/, 'server-error'],
+    ['product-text', 'Products', /^The page shows nothing but "Site error: the ionCube .*" \(HTTP 200 on/, 'server-error'],
+    ['suspended', 'Website', /^Page shows an error: Hosting account suspended$/, 'host-page'],
+    // All products are switched off, also the one a customer could have a text printed on.
+    ['not-for-sale', 'Products', /No product is in stock/, 'out-of-stock'],
+    ['product-dies', 'Products', /net::ERR_EMPTY_RESPONSE/, 'unreachable'],
+    ['all-loop', 'Products', /ERR_TOO_MANY_REDIRECTS\): http:\S+/, 'redirect-loop'],
+    ['all-home', 'Products', /^The product page has no add-to-cart button$/, 'add-to-cart'],
+    // The homepage shows no product, and the whole menu leads back to it.
+    ['all-home-bare', 'Products', /^The homepage opens in place of http:\S+\/3-clothes$/, 'home-instead'],
+    ['no-rewrite', 'Products', /HTTP 404 on http:\S+\/1-1-hummingbird-printed-t-shirt\.html$/, 'permalinks'],
+    // The homepage has no product, and the menu leads nowhere.
+    ['categories-gone', 'Products', /HTTP 404 on http:\S+\/3-clothes$/, 'permalinks'],
     ['add-refused', 'Add to cart', /refused .*no longer available/, 'add-to-cart'],
     ['add-crash', 'Add to cart', /add-to-cart request failed \(HTTP 500\)/, 'add-to-cart'],
     ['script-gone', 'Add to cart', /cart is still empty/, 'add-to-cart'],
@@ -90,6 +110,8 @@ describe('PrestaShop preset: each fault is caught where it is, with a hint', () 
     ['checkout-crash', 'Checkout', /HTTP 500 on/, 'server-error'],
     ['checkout-no-form', 'Checkout', /without the checkout form/, 'checkout-form-missing'],
     ['checkout-cut', 'Checkout', /cut off/, 'checkout-cut-off'],
+    ['checkout-short', 'Checkout', /cut off/, 'checkout-cut-off'],
+    ['one-page-short', 'Checkout', /cut off/, 'checkout-cut-off'],
     ['refused-back-to-cart', 'Checkout', /back to the cart: "The item Mug/, ''],
     ['login-cut', 'Checkout', /cut off/, 'checkout-cut-off'],
     ['login-crash', 'Checkout', /HTTP 500 on/, 'server-error'],
@@ -120,11 +142,24 @@ describe('PrestaShop preset: not sure means "not tested"', () => {
   const unsure: [ShopMode, string, RegExp, string][] = [
     ['prices-hidden', 'Products', /prices only to customers who are logged in/, 'prices-hidden'],
     ['personalised', 'Products', /has to be personalised/, ''],
+    ['empty-shop', 'Products', /^No list of this shop shows a product/, 'no-products'],
     ['many-sold-out-options', 'Products', /None of the 20 products/, ''],
     // Five pages, of which four are read.
     ['long-list', 'Products', /None of the 10 products .* there may be others/, ''],
     // Nobody knows which other categories there are.
     ['no-sitemap', 'Products', /None of the 2 products .* there may be others/, ''],
+    ['only-the-monitor', 'Products', /None of the 2 products/, ''],
+    ['products-refused', 'Products', /Rate limiting blocked the monitor/, 'bot-protection'],
+    ['lists-refused', 'Products', /Rate limiting blocked the monitor/, 'bot-protection'],
+    ['add-limited', 'Add to cart', /Rate limiting blocked the monitor/, 'bot-protection'],
+    // One open category without products, the others are for customers who are logged in.
+    ['members-only', 'Products', /could not find a product/, ''],
+    // The products are in a category that was not opened.
+    ['mostly-empty', 'Products', /could not find a product/, ''],
+    // No list, only an old link on the homepage, and a menu that works.
+    ['old-link', 'Products', /could not find a product/, ''],
+    ['login-no-end-tag', 'Checkout', /requires customers to log in before checkout/, 'login-required'],
+    ['own-continue', 'Checkout', /no button to go on that JourneyGuard knows/, ''],
     ['old-version', 'Products', /1\.6 or older/, ''],
     ['minimum', 'Checkout', /minimum order amount/, ''],
     ['unknown-checkout', 'Checkout', /form JourneyGuard does not know/, ''],
@@ -142,7 +177,7 @@ describe('PrestaShop preset: not sure means "not tested"', () => {
       if (hint) assert.ok(run.hints.some((h) => h.id === hint), JSON.stringify(run.hints));
       for (const lang of ['el', 'es'] as const) assert.notEqual(localizeError(stageReason(run, stage), lang), stageReason(run, stage), lang);
       // Only the checkout's login counts for the alert rules about shops that require one.
-      assert.equal(loginStop(run), mode === 'login' ? 'Checkout' : undefined);
+      assert.equal(loginStop(run), mode.startsWith('login') ? 'Checkout' : undefined);
       assert.deepEqual(shop.stored(), NOTHING);
     });
   }
@@ -165,6 +200,7 @@ describe('PrestaShop preset with createGuest: true', () => {
     ['no-payment', /no payment method to choose/, 'no-payment-methods'],
     ['one-page-no-payment', /no payment method to choose/, 'no-payment-methods'],
     ['no-carrier', /no way of delivery/, 'no-delivery'],
+    ['address-cut', /cut off/, 'checkout-cut-off'],
     // With a download in the cart nobody would notice.
     ['download-first-no-carrier', /no way of delivery/, 'no-delivery'],
   ];

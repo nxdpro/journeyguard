@@ -43,12 +43,20 @@ export function optRecord(o: Record<string, unknown>, key: string): Record<strin
   return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, String(val)]));
 }
 
-/** The presets whose Payment stage needs a "yes" from the owner, and the option that gives it. */
-const OPT_IN: Record<string, string> = { prestashop: 'createGuest', opencart: 'fillCheckout' };
+/** The presets whose Payment stage needs a "yes" from the owner: the option that gives it, and the details of the test guest that would make an account. */
+const OPT_IN: Record<string, { option: string; account: RegExp }> = {
+  prestashop: { option: 'createGuest', account: /^password$/ },
+  opencart: { option: 'fillCheckout', account: /passw(?:or)?d|^(?:account|register|create[-_]?account|confirm)$/i },
+};
 
 /** What this preset calls an option that says "yes" in another preset: two shops of one agency are easily mixed up. */
 export function optInElsewhere(preset: string, key: string): string | undefined {
-  return Object.values(OPT_IN).includes(key) ? OPT_IN[preset] : undefined;
+  return Object.values(OPT_IN).some((r) => r.option === key) ? OPT_IN[preset]?.option : undefined;
+}
+
+/** Leaves out the details of the test guest that would make an account: JourneyGuard never creates one. */
+export function withoutAccount(preset: string, guest: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(guest).filter(([field]) => !OPT_IN[preset]!.account.test(field)));
 }
 
 /**
@@ -57,16 +65,20 @@ export function optInElsewhere(preset: string, key: string): string | undefined 
  * `known` is the list of what the preset reads.
  */
 export function uselessOptions(preset: string, options: Record<string, unknown>, known: string[]): string[] {
-  const optIn = OPT_IN[preset];
-  if (!optIn) return [];
-  const off = !optBool(options, 'payment', true) ? 'while payment is false' : !optBool(options, optIn, false) ? `without ${optIn}: true` : '';
-  if (!off) return [];
+  const rule = OPT_IN[preset];
+  if (!rule) return [];
+  const guest = Object.keys(optRecord(options, 'guest'));
+  const off = !optBool(options, 'payment', true) ? 'while payment is false' : !optBool(options, rule.option, false) ? `without ${rule.option}: true` : '';
+  if (!off) {
+    const ignored = guest.filter((field) => rule.account.test(field));
+    return ignored.length ? [`guest: ${ignored.join(', ')} would create an account, and JourneyGuard never does that, so it is ignored`] : [];
+  }
   // The "yes" is there under a wrong name. The unknown settings name it already, and with the right name the rest works.
-  const misnamed = (key: string) => !known.includes(key) && optBool(options, key, false) && (optInElsewhere(preset, key) ?? closest(key, known)) === optIn;
+  const misnamed = (key: string) => !known.includes(key) && optBool(options, key, false) && (optInElsewhere(preset, key) ?? closest(key, known)) === rule.option;
   if (optBool(options, 'payment', true) && Object.keys(options).some(misnamed)) return [];
   const notes: string[] = [];
   if (optStrings(options, 'expectPayments').length) notes.push(`expectPayments: has no effect ${off}, so these payment methods are not watched`);
-  if (Object.keys(optRecord(options, 'guest')).length) notes.push(`guest: has no effect ${off}`);
+  if (guest.length) notes.push(`guest: has no effect ${off}`);
   return notes;
 }
 

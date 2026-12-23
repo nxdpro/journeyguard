@@ -4,7 +4,7 @@ import { paymentNotes } from './payments.js';
 import { activePause, readPauses } from './pause.js';
 import { stateKey, type JourneyState, type Store } from './store.js';
 import { LOGO_SVG, page, renderSites, summaryPills, type JourneyView } from './render.js';
-import { shortDateTime, t } from './i18n.js';
+import { dateTime, t } from './i18n.js';
 import { channelLabel } from './alerts/routing.js';
 import { escapeHtml as h } from './util.js';
 
@@ -49,8 +49,8 @@ export async function buildViews(
   return views;
 }
 
-/** Views built straight from fresh results, with the notes the state holds about their journeys. */
-export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneyState> = {}, timezone?: string): JourneyView[] {
+/** Views built straight from fresh results, with the notes the state holds about their journeys, in the time zone of each site. */
+export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneyState> = {}, sites: Pick<ResolvedSite, 'id' | 'timezone'>[] = []): JourneyView[] {
   return runs.map((r) => ({
     siteId: r.siteId,
     siteName: r.siteName,
@@ -61,7 +61,7 @@ export function viewsFromRuns(runs: RunResult[], state: Record<string, JourneySt
     latest: r,
     history: [{ id: r.id, status: r.status, startedAt: r.startedAt }],
     paymentNotes: paymentNotes(state[stateKey(r.siteId, r.journeyId)]?.payments),
-    timezone,
+    timezone: sites.find((s) => s.id === r.siteId)?.timezone,
   }));
 }
 
@@ -79,7 +79,11 @@ export async function renderReport(views: JourneyView[], settings: Settings, art
       // Screenshot pruned or never captured.
     }
   }
-  const problems = views.filter((v) => v.latest && v.latest.status !== 'passed').length;
+  // Only what failed is a problem. A shop that lets nobody buy without an account is healthy, and this file goes to clients.
+  const problems = views.filter((v) => v.latest?.status === 'failed').length;
+  const checked = views.some((v) => v.latest);
+  const open = checked ? views.filter((v) => !v.latest || v.latest.status === 'warning').length : 0;
+  const headline = problems ? `${problems} ${t(lang, problems === 1 ? 'problemFound' : 'problemsFound')}` : t(lang, !checked ? 'noRuns' : open ? 'noFailure' : 'noProblems');
   const brand = settings.report.brandName;
   const brandHtml = brand
     ? settings.report.brandUrl
@@ -89,8 +93,9 @@ export async function renderReport(views: JourneyView[], settings: Settings, art
 
   const body = `<div class="wrap">
 <header class="top"><div class="brand">${brandHtml}</div><span class="spacer"></span><div class="summary">${summaryPills(views, lang)}</div></header>
-<h1 class="headline">${h(t(lang, 'report'))}: ${problems ? `${problems} ${h(t(lang, problems === 1 ? 'problemFound' : 'problemsFound'))}` : h(t(lang, 'noProblems'))}</h1>
-<div class="report-meta"><span>${h(t(lang, 'generated'))}: ${h(shortDateTime(new Date().toISOString(), lang))}</span></div>
+<h1 class="headline">${h(t(lang, 'report'))}: ${h(headline)}</h1>
+${open ? `<p>${h(t(lang, open === 1 ? 'openPoint' : 'openPoints').replace('{n}', String(open)))}</p>
+` : ''}<div class="report-meta"><span>${h(t(lang, 'generated'))}: ${h(dateTime(new Date().toISOString(), lang, settings.timezone))}</span></div>
 ${renderSites(views, { lang, artifactSrc: (run, file) => (file === run.evidence?.screenshot ? images.get(`${run.siteId}/${run.journeyId}/${run.id}`) : undefined) })}
 ${settings.report.poweredBy ? `<footer class="foot">${h(t(lang, 'poweredBy'))} · <a href="https://github.com/nxdpro/journeyguard">github.com/nxdpro/journeyguard</a></footer>` : ''}
 </div>`;

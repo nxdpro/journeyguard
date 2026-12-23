@@ -1,4 +1,5 @@
 import type { JourneyConfig } from './types.js';
+import { attributes, elements, findTag, tags, withoutTags } from './markup.js';
 import { resolveUrl, siteBase } from './util.js';
 import { VERSION } from './version.js';
 
@@ -54,10 +55,28 @@ async function get(url: string): Promise<{ status: number; url: string; text: st
   }
 }
 
+/** What is inside the page's scripts, the last one also when the page is cut off in it. */
+const scripts = (html: string): string[] =>
+  html.split(/<\/script/i).flatMap((part) => {
+    const [tag] = tags(part, 'script');
+    return tag ? [part.slice(tag.end + 1)] : [];
+  });
+
+/** Whether something on the page is loaded from, or leads to, such an address. A text that names one does not count. */
+function hasAddress(html: string, address: RegExp): boolean {
+  if (!address.test(html)) return false;
+  for (const tag of tags(html, '[a-z][a-z0-9-]*')) {
+    if (!address.test(tag.text)) continue;
+    const { src = '', href = '' } = attributes(tag.text);
+    if (address.test(src) || address.test(href)) return true;
+  }
+  return false;
+}
+
 export function detectFromHtml(html: string, headers: Headers = new Headers()): { platform: Platform; signals: string[]; captcha?: string; cdn?: string } {
   const signals: string[] = [];
-  const test = (re: RegExp, label: string) => {
-    const hit = re.test(html);
+  const test = (what: RegExp | (() => boolean), label: string) => {
+    const hit = typeof what === 'function' ? what() : what.test(html);
     if (hit) signals.push(label);
     return hit;
   };
@@ -68,6 +87,8 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
     return hit;
   };
 
+  const generator = (name: RegExp) => !!findTag(html, 'meta', (a) => a.name?.toLowerCase() === 'generator' && name.test(a.content ?? ''));
+
   let platform: Platform = 'unknown';
   // Only technical traces count: a page that merely mentions "WooCommerce" or "Shopify" in its
   // text (an agency's service list, a blog post) must not be mistaken for a shop.
@@ -76,16 +97,19 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
     /shopify/i.test(header('powered-by')) ||
     !!header('x-shopid');
   const woo = test(
-    /\/wp-content\/plugins\/woocommerce\/|<body[^>]*class=["'][^"']*\bwoocommerce(?:-js|-no-js|-page)\b|wc_add_to_cart_params|["'\s]wc-block-components-/i,
+    () =>
+      /\/wp-content\/plugins\/woocommerce\/|wc_add_to_cart_params|["'\s]wc-block-components-/i.test(html) ||
+      !!findTag(html, 'body', (a) => /\bwoocommerce(?:-js|-no-js|-page)\b/i.test(a.class ?? '')),
     'WooCommerce assets',
   );
-  const wp = test(/\/wp-content\/|\/wp-includes\/|<meta[^>]+generator[^>]+WordPress/i, 'WordPress paths');
+  const wp = test(() => /\/wp-content\/|\/wp-includes\//i.test(html) || generator(/WordPress/i), 'WordPress paths');
   // A shop with a WordPress blog shows pictures from it, and a blog links to its shop. What the page runs
   // on is told by what the shop's own software prints: its data in a script, or its scripts and styles.
-  const presta = /<script\b[^>]*>(?:(?!<\/script)[\s\S])*?\bvar prestashop\s*=/i.test(html);
-  const wpAssets = /<(?:script|link)\b[^>]*\/wp-(?:content|includes)\/|<meta[^>]+generator[^>]+WordPress/i.test(html);
+  const presta = scripts(html).some((script) => /\bvar prestashop\s*=/i.test(script));
+  const files = [...tags(html, 'script', 'link')].map((t) => t.text);
+  const wpAssets = files.some((f) => /\/wp-(?:content|includes)\//i.test(f)) || generator(/WordPress/i);
   const own = headers.getSetCookie().some((c) => /^OCSESSID=/.test(c));
-  const opencart = (own || (!wpAssets && !woo)) && /<script\b[^>]*\ssrc=["']?[^"'\s>]*catalog\/view\/javascript\//i.test(html);
+  const opencart = (own || (!wpAssets && !woo)) && files.some((f) => /^<script/i.test(f) && /catalog\/view\/javascript\//i.test(attributes(f).src ?? ''));
   if (presta || opencart) {
     signals.splice(0, signals.length, presta ? 'PrestaShop' : 'OpenCart');
     platform = presta ? 'prestashop' : 'opencart';
@@ -93,15 +117,18 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
   else if (woo) platform = 'woocommerce';
   else if (wp) platform = 'wordpress';
   else if (
-    test(/var prestashop\s*=|\/modules\/ps_[a-z]|<meta[^>]+generator[^>]+PrestaShop/i, 'PrestaShop') ||
+    test(() => /var prestashop\s*=|\/modules\/ps_[a-z]/i.test(html) || generator(/PrestaShop/i), 'PrestaShop') ||
     // A shop in maintenance mode shows a page without any script, and still names its cookie.
-    test(/id=["']layout-error["'][\s\S]*page-(?:content--)?maintenance\b/i, 'PrestaShop maintenance page') ||
+    test(() => {
+      const error = html.search(/id=["']layout-error["']/i);
+      return error >= 0 && /page-(?:content--)?maintenance\b/i.test(html.slice(error));
+    }, 'PrestaShop maintenance page') ||
     cookie(/^PrestaShop-[0-9a-f]+=/, 'PrestaShop cookie')
   )
     platform = 'prestashop';
   else if (test(/Magento_|mage\/cookies|data-mage-init/i, 'Magento')) platform = 'magento';
   else if (
-    test(/(?:src|href)=["']?[^"'\s>]*(?:catalog\/view\/(?:theme|javascript|stylesheet)\/|[?;&]route=common\/home\b)/i, 'OpenCart') ||
+    test(() => hasAddress(html, /catalog\/view\/(?:theme|javascript|stylesheet)\/|[?;&]route=common\/home\b/i), 'OpenCart') ||
     // Set on every page, also by a theme that packs its files under other names, and in maintenance mode.
     cookie(/^OCSESSID=/, 'OpenCart cookie')
   )
@@ -123,12 +150,11 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
 
 /** How many fields a visitor types or chooses something in. */
 const fieldCount = (form: string) =>
-  (form.match(/<(?:input|textarea|select)\b[^>]*>/gi) ?? []).filter((t) => !/\stype=["']?(?:hidden|submit|button|image|reset|checkbox|radio)\b/i.test(t)).length;
+  [...tags(form, 'input', 'textarea', 'select')].filter((t) => !/^(?:hidden|submit|button|image|reset|checkbox|radio)$/i.test(attributes(t.text).type ?? '')).length;
 
 /** A server-rendered form with an email field or a message box (not a search or comment form). */
 export function hasContactForm(html: string): boolean {
-  const forms = html.match(/<form\b[\s\S]*?<\/form>/gi) ?? [];
-  return forms.some(
+  return elements(html, 'form').some(
     (f) =>
       // An email field alone is a newsletter box, whatever its form is called, and a password is a login.
       (/<textarea/i.test(f) || (fieldCount(f) > 1 && !/type=["']?password/i.test(f))) &&
@@ -141,11 +167,16 @@ export function hasContactForm(html: string): boolean {
 
 export function findContactPath(html: string, base: string): string | undefined {
   const origin = new URL(base).origin;
-  const re = /<a\s[^>]*href=["']((?:[^"'#&]|&(?!#)|&#(?:0*38|x0*26);)+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
+  const links = [...tags(html, 'a', '/a')];
+  for (let i = 0; i < links.length; i++) {
+    const tag = links[i]!;
+    // Closing tags, and anchors without an address.
+    if (tag.name !== 'a' || !/\shref/i.test(tag.text)) continue;
     // In HTML the "&" between two parameters is written "&amp;".
-    const href = m[1]!.replace(/&(?:amp|#0*38|#x0*26);/gi, '&');
-    const text = m[2]!.replace(/<[^>]+>/g, ' ');
+    const href = (attributes(tag.text).href ?? '').replace(/&(?:amp|#0*38|#x0*26);/gi, '&');
+    // A link in the settings of a script (<a href=\"https:\/\/...) is a text, not a link of the page.
+    if (!href || href.includes('#') || href.startsWith('\\')) continue;
+    const text = withoutTags(html.slice(tag.end + 1, links[i + 1]?.at), ' ');
     let decoded = href;
     try {
       decoded = decodeURIComponent(href);

@@ -10,6 +10,8 @@ export interface PageOptions {
   /** <body id>: PrestaShop's name of the page in every theme and language. */
   id: string;
   title: string;
+  /** More categories in the menu. */
+  categories?: string;
   /** What the server prints as "var prestashop". */
   data?: Record<string, unknown>;
   classes?: string;
@@ -28,7 +30,7 @@ export function page(o: PageOptions, content: string): string {
 ${data}
 </head>
 <body id="${o.id}" class="lang-en country-gr currency-eur layout-full-width page-${o.id} tax-display-enabled ${o.classes ?? ''}">
-<header id="header" class="header"><nav class="ps-mainmenu"><ul><li class="type-category" data-id="category-3"><a href="/3-clothes" data-depth="1">Clothes</a></li><li><a href="${o.contact ?? '/contact-us'}">Contact us</a></li></ul></nav></header>
+<header id="header" class="header"><nav class="ps-mainmenu"><ul><li class="type-category" data-id="category-3"><a href="/3-clothes" data-depth="1">Clothes</a></li>${o.categories ?? ''}<li><a href="${o.contact ?? '/contact-us'}">Contact us</a></li></ul></nav></header>
 <main id="wrapper" class="wrapper"><div id="main-content"></div><div id="notifications"><div class="container"></div></div>
 ${content}
 </main>
@@ -48,7 +50,7 @@ export function miniature(p: { id: number; name: string; url: string; buyable: b
   const button = p.buyable
     ? `<form class="product-miniature__form" action="/cart" method="post"><input type="hidden" value="${p.id}" name="id_product"><button data-button-action="add-to-cart" class="product-miniature__add btn btn-primary" type="submit">Add to cart</button></form>`
     : '';
-  return `<article class="product-miniature js-product-miniature" data-id-product="${p.id}" data-id-product-attribute="0"><a class="product-miniature__link" href="${p.url}"><p class="product-miniature__title">${p.name}</p></a>${button}</article>`;
+  return `<article class="product-miniature js-product-miniature" data-id-product="${p.id}" data-id-product-attribute="0"><a class="product-miniature__link" href="${p.url}"><p class="product-miniature__title">${p.name}</p></a>${button}<a class="quick-view js-quick-view" href="#" data-link-action="quickview">Quick view</a><a class="wishlist" href="/index.php?controller=contact">Add to wishlist</a></article>`;
 }
 
 /** The part PrestaShop sends again when a customer changes an option (product_add_to_cart). */

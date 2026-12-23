@@ -53,8 +53,15 @@ function resolveJourney(site: SiteConfig, j: JourneyConfig, id: string, fallback
 /** A name as people compare it: case and accents do not matter. */
 const plainName = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
 
-/** Whether a person means this site: by its name or by its id. An empty name means none: in a script it is a variable that was not set. */
-export const isNamed = (site: { name: string; id: string }, name: string): boolean => plainName(site.name) === plainName(name) || site.id === name;
+/** An id holds Latin and Greek letters only: of a name in another alphabet too little is left in it to know the site by. */
+const fitsInId = (name: string) => /[\p{L}\p{N}]/u.test(name) && !/[^\P{L}\p{Script=Latin}\p{Script=Greek}]/u.test(name);
+
+/**
+ * Whether a person means this site: by its name, also with another spacing or punctuation ("Client A - eShop" for
+ * "Client A – eShop"), or by its id. An empty name means none: in a script it is a variable that was not set.
+ */
+export const isNamed = (site: { name: string; id: string }, name: string): boolean =>
+  plainName(site.name) === plainName(name) || site.id === name || (fitsInId(name) && fitsInId(site.name) && site.id === slugify(name));
 
 export function resolveSites(config: Config): ResolvedSite[] {
   const problems: string[] = [];

@@ -620,7 +620,7 @@ describe('who honours a pause', () => {
       assert.match(show('es'), /En pausa.*Las comprobaciones están en pausa hasta el .*UTC\./s);
       assert.doesNotMatch(show('en', { alertNotes: false }), /paused/i);
       const window = views.map((v) => ({ ...v, paused: { until: at('2026-12-21T00:00:00Z'), reason: 'window' as const, name: 'Server <move>' }, timezone: ATHENS }));
-      assert.match(renderSites(window, { lang: 'en', alertNotes: true, artifactSrc: () => undefined }), /Planned maintenance «Server &lt;move&gt;» until 21 Dec 2026, 02:00 .*: no automatic checks\./);
+      assert.match(renderSites(window, { lang: 'en', alertNotes: true, artifactSrc: () => undefined }), /Planned maintenance “Server &lt;move&gt;” until 21 Dec 2026, 02:00 .*: no automatic checks\./);
     });
   });
 });
@@ -733,17 +733,18 @@ describe('journeyguard pause and resume', () => {
     });
   });
 
-  test('--site finds a site by its name, whatever the case and the accents, or by its exact id, and never one that was not named', async () => {
+  test('--site finds a site by its name, whatever the case, the accents and the punctuation, or by its id, and never one that was not named', async () => {
     await withCommands(async ({ dir, command }) => {
-      await writeFile(path.join(dir, 'a.yml'), sites('Магазин', 'Καφές Αιγαίου', 'Café Sol'));
+      await writeFile(path.join(dir, 'a.yml'), sites('Магазин 2', 'Καφές Αιγαίου', 'Café – Sol', '店', 'Магазин Shop'));
       const paused = async (name: string) => {
         const [code] = await command('a.yml', 'pause', '--site', name);
         const status = (await command('a.yml', 'pause', '--status'))[1];
         await command('a.yml', 'resume');
         return code ? code : status.replace(/ is paused.*/, '');
       };
-      for (const name of ['Склад', ' ', 'cafe-sol!', 'kafes aigaiou']) assert.equal(await paused(name), 2, name);
-      for (const [name, site] of [['МАГАЗИН', 'Магазин'], ['ΚΑΦΕΣ ΑΙΓΑΙΟΥ', 'Καφές Αιγαίου'], ['kafes-aigaioy', 'Καφές Αιγαίου'], ['cafe sol', 'Café Sol'], ['cafe-sol', 'Café Sol']] as const) assert.equal(await paused(name), site, name);
+      // The id of the first site is "2": no more of its name is left in it.
+      for (const name of ['Склад 2', 'Магазин', ' ', '-', '茶', 'Shop', 'kafes aigaiou', 'cafe']) assert.equal(await paused(name), 2, name);
+      for (const [name, site] of [['МАГАЗИН 2', 'Магазин 2'], ['2', 'Магазин 2'], ['店', '店'], ['item', '店'], ['ΚΑΦΕΣ ΑΙΓΑΙΟΥ', 'Καφές Αιγαίου'], ['kafes-aigaioy', 'Καφές Αιγαίου'], ['cafe sol', 'Café – Sol'], ['Café - Sol', 'Café – Sol'], ['cafe-sol', 'Café – Sol']] as const) assert.equal(await paused(name), site, name);
     });
   });
 

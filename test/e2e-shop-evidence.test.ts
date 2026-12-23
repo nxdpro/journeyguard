@@ -40,9 +40,11 @@ describe('evidence of a fault wins over a rule of the shop', () => {
 
   test('an order button that stays locked is an outage; a refusal by a firewall is "not tested"', async () => {
     failsAt(await woo('order-review-crash'), 'Payment', /order button stays locked.*HTTP 500/, 'order-locked');
-    failsAt(await woo('order-review-stale'), 'Payment', /order button stays locked.*HTTP 403/, 'order-locked');
+    const stale = await woo('order-review-stale');
+    failsAt(stale, 'Payment', /order button stays locked.*HTTP 403/, 'order-locked');
+    assert.ok(!stale.hints.some((h) => h.id === 'forbidden'), 'no firewall is to blame');
     failsAt(await woo('order-review-crash', { payment: false }), 'Checkout', /order button stays locked/, 'order-locked');
-    failsAt(await woo('order-review-slow', {}, { timeout: '1s' }), 'Payment', /still loading after/, 'order-locked');
+    failsAt(await woo('order-review-slow', { paymentMemory: false }, { timeout: '1s' }), 'Payment', /still loading after/, 'order-locked');
     notTested(await woo('order-review-firewall'), 'Payment', /A firewall blocked the monitor \(HTTP 403\)/, 'bot-protection');
     passes(await woo('order-review-slow'));
   });

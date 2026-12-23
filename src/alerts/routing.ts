@@ -1,4 +1,7 @@
 import type { AlertConfig, Config, ResolvedSite } from '../types.js';
+import { looksSecret } from '../util.js';
+
+export { looksSecret };
 
 /** The addresses of an email channel, as a list, also when they were written in one line. */
 function recipients(a: AlertConfig): string[] {
@@ -29,19 +32,6 @@ export function uniqueChannels(list: AlertConfig[]): AlertConfig[] {
     seen.add(key);
     return true;
   });
-}
-
-/**
- * An address, a login or a token, as opposed to a name a person would give: for text that was written where a
- * name belongs, and that must then not be repeated.
- */
-export function looksSecret(text: string): boolean {
-  return (
-    /:\/\/|\S:\S+@\S/.test(text) || // any address, or user:password@host
-    /^\s*(bot)?\d{3,}:[\w-]{8,}\s*$/i.test(text) || // a Telegram token
-    /[0-9a-f-]{32,}/i.test(text) ||
-    (text.match(/[A-Za-z0-9]{20,}/g) ?? []).some((run) => /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run))
-  );
 }
 
 /**

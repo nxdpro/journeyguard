@@ -10,6 +10,7 @@ import { Engine } from '../src/engine.js';
 import { createServer, listen } from '../src/server.js';
 import { buildViews, renderReport } from '../src/report.js';
 import { main } from '../src/cli.js';
+import { launchBrowser } from '../src/runner.js';
 import type { RunResult } from '../src/types.js';
 import { shop, dataDir, makeConfig, useDemoShop } from './helpers/demo.js';
 
@@ -31,7 +32,11 @@ describe('dashboard server, report and webhook alerts', () => {
       assert.equal((await fetch(`${base}/healthz`)).status, 200);
       assert.equal((await fetch(`${base}/`)).status, 401);
       const html = await (await fetch(`${base}/`, { headers: auth })).text();
-      assert.match(html, /Failed at: Checkout/);
+      assert.match(html, />1 Failed<[\s\S]*Failed at: Checkout/);
+      // A page that is open since version 0.2 asks this way, and puts the whole answer into its list.
+      const list = await (await fetch(`${base}/?partial=1`, { headers: auth })).text();
+      assert.match(list, /Failed at: Checkout/);
+      assert.doesNotMatch(list, />1 Failed</);
       const status = (await (await fetch(`${base}/api/status`, { headers: auth })).json()) as { journeys: { latest?: RunResult }[] };
       const latest = status.journeys[0]!.latest!;
       assert.equal(latest.status, 'failed');
@@ -50,6 +55,116 @@ describe('dashboard server, report and webhook alerts', () => {
     } finally {
       server.close();
     }
+  });
+
+  test('a page that stays open: the counts at the top change with the results, lead to the journey, and an answer that stays out is said', async () => {
+    shop.setMode('none');
+    const config = makeConfig([{ preset: 'website', options: { ssl: false } }, { preset: 'woocommerce' }]);
+    config.settings.language = 'el';
+    config.settings.safeMode = false;
+    const sites = resolveSites(config);
+    const engine = new Engine(config, sites, {}, { save: true, alert: false });
+    await engine.runAll();
+    const server = createServer({ config, sites, engine });
+    const port = await listen(server, '127.0.0.1', 0);
+    const browser = await launchBrowser(config.settings);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+      await page.clock.install();
+      await page.goto(`http://127.0.0.1:${port}/`);
+      const counts = () => page.locator('#summary').innerText().then((t) => t.split('\n').map((l) => l.trim()).filter(Boolean));
+      const silent = page.locator('#no-answer');
+      assert.deepEqual([await counts(), await silent.isVisible()], [['Επιτυχία: 2'], false]);
+      await assert.doesNotReject(page.getByText('Η ασφαλής λειτουργία είναι ΑΠΕΝΕΡΓΟΠΟΙΗΜΕΝΗ').waitFor({ timeout: 2_000 }));
+      // Nothing on the page is wider than a phone.
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+      shop.setMode('checkout');
+      await engine.runAll();
+      const refresh = async (text: string) => {
+        await page.clock.runFor(21_000);
+        await page.locator('#summary', { hasText: text }).waitFor({ timeout: 5_000 });
+      };
+      await refresh('Αποτυχία');
+      assert.deepEqual(await counts(), ['Αποτυχία: 1', 'Επιτυχία: 1']);
+      const target = await page.locator('#summary a').getAttribute('href');
+      assert.match(await page.locator(`[id="${target!.slice(1)}"] h3`).innerText(), /WooCommerce/);
+
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      await page.clock.runFor(21_000);
+      await silent.waitFor({ state: 'visible', timeout: 5_000 });
+      assert.match(await silent.innerText(), /δεν παίρνει πια νέα αποτελέσματα/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      // It is back: the notice goes, and the results are those of now.
+      shop.setMode('none');
+      await engine.runAll();
+      await listen(server, '127.0.0.1', port);
+      await refresh('Επιτυχία: 2');
+      assert.deepEqual([await counts(), await silent.isVisible()], [['Επιτυχία: 2'], false]);
+    } finally {
+      await browser.close();
+      server.close();
+      shop.setMode('none');
+    }
+  });
+
+  test('a page opened with the password in its address gets new results and can start a check; the login page of a proxy is no answer', async () => {
+    shop.setMode('none');
+    const config = makeConfig([{ preset: 'website', options: { ssl: false } }]);
+    config.settings.dashboard.password = 's3cret';
+    const sites = resolveSites(config);
+    const engine = new Engine(config, sites, {}, { save: true, alert: false });
+    const server = createServer({ config, sites, engine });
+    const port = await listen(server, '127.0.0.1', 0);
+    const browser = await launchBrowser(config.settings);
+    try {
+      const page = await browser.newPage();
+      await page.clock.install();
+      await page.goto(`http://admin:s3cret@127.0.0.1:${port}/`);
+      assert.equal(new URL(page.url()).password, 's3cret');
+      const silent = page.locator('#no-answer');
+      const started = page.waitForResponse(/\/api\/run\//, { timeout: 30_000 });
+      await page.getByRole('button', { name: 'Run now' }).click();
+      assert.equal((await started).status(), 200);
+      await page.locator('#summary', { hasText: '1 Passed' }).waitFor({ timeout: 5_000 });
+      const answer = page.waitForResponse(/partial=/, { timeout: 5_000 });
+      await page.clock.runFor(21_000);
+      assert.deepEqual([(await answer).status(), await silent.isVisible()], [200, false]);
+      await page.route(/partial=/, (r) => r.fulfill({ contentType: 'text/html', body: '<title>Sign in</title><form><input type="password"></form>' }));
+      await page.clock.runFor(21_000);
+      await silent.waitFor({ timeout: 5_000 });
+      assert.match(await page.locator('#summary').innerText(), /1 Passed/);
+      assert.match(await page.locator('#app').innerText(), /Demo/);
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  });
+
+  test('the report calls only what failed a problem, and gives its times in the time zone of the owner', async () => {
+    const config = makeConfig([{ preset: 'website', options: { ssl: false } }, { preset: 'woocommerce' }]);
+    config.settings.timezone = 'Asia/Tokyo';
+    const sites = resolveSites(config);
+    const engine = new Engine(config, sites, {}, { save: true, alert: false });
+    const headline = async (mode: Parameters<typeof shop.setMode>[0]) => {
+      shop.setMode(mode);
+      await engine.runAll();
+      const html = await renderReport(await buildViews(sites, engine.store), config.settings, () => '');
+      for (const time of [/Generated: \d+ \w+ 20\d\d, \d\d:\d\d (?:JST|GMT\+9)/, /title="\d+ \w+ 20\d\d, \d\d:\d\d (?:JST|GMT\+9)"/]) assert.match(html, time);
+      return [/<h1 class="headline">([^<]*)/.exec(html)![1], /was not checked in full/.test(html)];
+    };
+    assert.deepEqual(await headline('none'), ['Health report: All journeys are working.', false]);
+    assert.deepEqual(await headline('login-required'), ['Health report: No fault was found.', true]);
+    assert.deepEqual(await headline('checkout'), ['Health report: 1 problem needs attention.', false]);
+    assert.deepEqual(await headline('none'), ['Health report: All journeys are working.', false]);
+    // A journey that is new in the file: nobody knows yet whether it works.
+    sites[0]!.journeys.push({ ...sites[0]!.journeys[0]!, id: 'new', name: 'New' });
+    const html = await renderReport(await buildViews(sites, engine.store), config.settings, () => '');
+    assert.match(html, /<h1 class="headline">Health report: No fault was found\.<\/h1>\s*<p>1 journey was not checked in full/);
+    // Nothing was checked at all: that is said, and not that all is well.
+    const nothing = await renderReport((await buildViews(sites, engine.store)).slice(-1), config.settings, () => '');
+    assert.match(nothing, /<h1 class="headline">Health report: No checks yet/);
   });
 
   test('a page with a lazy iframe (video, map) does not stall the run', async () => {
@@ -181,8 +296,10 @@ describe('dashboard server, report and webhook alerts', () => {
     try {
       const report = path.join(dir, 'report.html');
       const file = path.join(dir, 'journeyguard.yml');
-      await writeFile(file, `settings:\n  dataDir: ${path.join(dir, 'data')}\nsites:\n  - name: Demo\n    url: ${shop.url}\n    journeys:\n      - name: Home\n        steps:\n          - goto: /\n`);
+      await writeFile(file, `settings:\n  dataDir: ${path.join(dir, 'data')}\nsites:\n  - name: Demo\n    url: ${shop.url}\n    timezone: Asia/Tokyo\n    journeys:\n      - name: Home\n        steps:\n          - goto: /\n`);
       assert.equal(await main(['run', '--config', file, '--no-alerts', '--json', '--report', report]), 0);
+      // The times of a site are given in its own time zone, as on the dashboard.
+      assert.match(await readFile(report, 'utf8'), /title="\d+ \w+ 20\d\d, \d\d:\d\d (?:JST|GMT\+9)"/);
       const runs = JSON.parse(stdout.join('\n')) as { status: string }[];
       assert.equal(runs.length, 1);
       assert.equal(runs[0]!.status, 'passed');

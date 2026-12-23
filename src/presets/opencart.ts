@@ -1,39 +1,57 @@
 import type { Response } from 'playwright';
 import type { StepContext } from '../types.js';
-import { gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
+import { assertNotKeptOut, gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
 import { orderRequestReason } from '../safety.js';
-import { resolveUrl } from '../util.js';
+import { attributes, findTag, hasClass, tags } from '../markup.js';
+import { isPrivateHost, resolveUrl } from '../util.js';
 import {
   addFailed,
+  answerToClick,
+  assertFinished,
   assertNoErrorPage,
+  assertNotLimited,
+  buttonThatLeadsOn,
   CART_EMPTY,
   CART_LOST,
   CHECKOUT_LOST_CART,
   CUT_OFF,
+  DROPPED,
+  failAsSeen,
   fieldsInPage,
-  finishedByServer,
+  HANDFUL,
   hrefOf,
   LOGIN_REQUIRED,
   NO_BUTTON,
   NO_FORM,
+  NO_PRODUCTS,
+  noContent,
   noFatalErrors,
   NONE_FOUND,
   noneOf,
   NOT_A_PRODUCT,
+  nothingInPage,
   oneLine,
+  Opened,
   outOfTime,
+  pageError,
   PERSONALISED,
   PINNED_SOLD_OUT,
+  rateLimited,
   recordLoadTime,
   refusedToAdd,
+  requested,
+  type Requested,
   searchDeadline,
   sentBack,
   SOLD_OUT,
   spread,
+  spreadFirst,
+  staysEmpty,
   timeLeft,
   TOO_SLOW,
   UNKNOWN_CHECKOUT,
   tick,
+  UNKNOWN_CONTINUE,
 } from './common.js';
 import { isDelivered, panelsAtRest, payAsGuest } from './opencart-payment.js';
 import { label, optBool, optRecord, optStr, optStrings, type PresetBuilder } from './options.js';
@@ -58,6 +76,7 @@ const SUBSCRIPTION_NEEDS_ACCOUNT =
   'The product tested is a subscription, and the shop asks for an account to buy it, so the guest check stops here. Set productUrl to a product without a subscription.';
 const otherAddress = (own: string, used: string) =>
   `The shop's own address is ${own}, but JourneyGuard was given ${used}. OpenCart keeps the cart at its own address only, so buying was not checked. Use ${own} as the address of the site.`;
+const deadAddress = (own: string, why: string, used: string) => `The shop's own address ${own} does not open (${why}), and all its links and buttons lead there. JourneyGuard was given ${used}`;
 const ADD_CRASHED = 'The add-to-cart request failed: the shop answered with its error page';
 const noButtons = (looked: number) => `None of the ${looked} product pages JourneyGuard looked at has an add-to-cart button, so nobody can buy`;
 const notWithThis = (said: string) =>
@@ -84,31 +103,37 @@ async function route(ctx: StepContext, name: string): Promise<string> {
 /**
  * OpenCart prints one address into every page (<base href>), and its links, its scripts and the cart
  * work there only. When the site is opened under another name (shop.gr instead of www.shop.gr), the
- * cart stays empty although nothing is broken.
+ * cart stays empty although nothing is broken. After a move the old address can still be in config.php:
+ * when that one does not exist any more, the homepage opens and nothing behind it does.
  */
 async function assertOwnAddress(ctx: StepContext): Promise<void> {
   const base = await ctx.page.evaluate(() => document.querySelector('base')?.href ?? '').catch(() => '');
   const own = URL.canParse(base) ? new URL(base) : undefined;
   const used = new URL(ctx.page.url());
-  if (own && /^https?:$/.test(own.protocol) && own.host !== used.host) throw new NotTestedError(otherAddress(own.origin, used.origin));
+  if (!own || !/^https?:$/.test(own.protocol) || own.host === used.host) return;
+  // A name of a local network can be one that only this machine does not know.
+  if (!isPrivateHost(own.hostname)) {
+    // That this is another address than the one in the configuration is known here, and not what is asked.
+    const opened = await openPage({ ...ctx, baseUrl: own.origin }, own.origin, ctx.timeoutMs).then(() => '', (e: Error) => e.message);
+    const why = /net::(?:ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_REFUSED)/.exec(opened)?.[0];
+    if (why) throw new StepError(deadAddress(own.origin, why, used.origin));
+  }
+  throw new NotTestedError(otherAddress(own.origin, used.origin));
 }
 
-interface Answer {
-  status: number;
-  url: string;
-  text: string;
-}
+type Answer = Pick<Requested, 'status' | 'url' | 'text'>;
 
 /** A request with the visitor's cookies, outside the page. None is sent after the deadline. */
-async function ask(ctx: StepContext, deadline: number, url: string, form?: [string, string][]): Promise<Answer | undefined> {
+async function send(ctx: StepContext, deadline: number, url: string, form?: [string, string][]): Promise<Answer | 'dropped' | undefined> {
   if (outOfTime(deadline)) return undefined;
-  const options = { failOnStatusCode: false, timeout: timeLeft(ctx, deadline), headers: { ...ctx.siteHeaders } };
-  const res = await (
-    form
-      ? ctx.page.request.post(url, { ...options, headers: { ...options.headers, 'content-type': 'application/x-www-form-urlencoded' }, data: new URLSearchParams(form).toString() })
-      : ctx.page.request.get(url, options)
-  ).catch(() => undefined);
-  return res && { status: res.status(), url: res.url(), text: await res.text().catch(() => '') };
+  const answer = await requested(ctx, url, { timeout: timeLeft(ctx, deadline), form });
+  return answer === 'not-sent' ? undefined : answer;
+}
+
+/** The same where it makes no difference why there is no answer. */
+async function ask(ctx: StepContext, deadline: number, url: string, form?: [string, string][]): Promise<Answer | undefined> {
+  const answer = await send(ctx, deadline, url, form);
+  return answer === 'dropped' ? undefined : answer;
 }
 
 /** What stands between a controller and its method: "/" in OpenCart 3, "." in 4, "|" in 4.0.0 and 4.0.1. */
@@ -214,16 +239,39 @@ interface Links {
   categories: string[];
   /** The list goes on on another page. */
   more: boolean;
+  /**
+   * What OpenCart's own page of a category (or of the special offers) says when it lists no product. "empty":
+   * its sentence for that, "folder": only links to the categories below it (`folder`), "other": not such a
+   * page at all, "unknown": something else, which can be the products of a theme JourneyGuard does not know.
+   */
+  kind: 'empty' | 'folder' | 'other' | 'unknown';
+  folder: string[];
+  /** It is a page of a category, and not the special offers. */
+  category: boolean;
+  /** Links in the content of the page that do not say where they lead: with "SEO URLs" that can be a product. */
+  others: string[];
+  /** Something in the content is sold without a link (a button of the theme with a script). */
+  sells: boolean;
+  /** The page lists products the way JourneyGuard knows. A single link can also be a banner. */
+  listed: boolean;
 }
 
 /** Links to products and to lists of products. Runs in the page, like productInPage. */
 function linksInPage(html: string | undefined): Links {
   const doc = html === undefined ? document : new DOMParser().parseFromString(html, 'text/html');
-  const base = doc.querySelector('base')?.getAttribute('href') || location.href;
-  const read = (selector: string) =>
-    Array.from(doc.querySelectorAll(selector)).flatMap((a) => {
+  // No page of a shop has more links or longer addresses than this, unless it is made to do harm.
+  const most = 5_000;
+  const longest = 16_000;
+  const given = doc.querySelector('base')?.getAttribute('href') ?? '';
+  // It is put before every one of them.
+  const base = given && given.length <= 2_000 ? given : location.href;
+  let cut = false;
+  const read = (selector: string, wanted: (a: Element) => boolean = () => true) => {
+    const found = Array.from(doc.querySelectorAll(selector));
+    if (found.length > most) cut = true;
+    return found.slice(0, most).filter(wanted).flatMap((a) => {
       const href = a.getAttribute('href') ?? '';
-      if (!href || /^(?:#|javascript:|mailto:|tel:)/i.test(href)) return [];
+      if (!href || href.length > longest || /^(?:#|javascript:|mailto:|tel:)/i.test(href)) return [];
       try {
         const u = new URL(href, base);
         return u.host === location.host ? [u] : [];
@@ -231,16 +279,35 @@ function linksInPage(html: string | undefined): Links {
         return [];
       }
     });
+  };
   const root = new URL(base, location.href).pathname;
   // With "SEO URLs" an address does not say what it is; one with a route does.
   const list = (u: URL) => {
     const name = u.searchParams.get('route');
     return name ? /^product\/(?:category|special|manufacturer)/.test(name) : u.pathname !== root && !u.hash;
   };
+  // The page has the title, one bare sentence and the button to go on, and nothing else that could be a product.
+  const kindOf = (): Links['kind'] => {
+    if (!doc.querySelector('#product-category, #product-special, #product-search')) return doc.querySelector('[id^="information-"], [id^="account-"], [id^="cms-"], #common-home, #product-manufacturer') ? 'other' : 'unknown';
+    const content = doc.querySelector('#content');
+    if (!content || content.querySelector('a img, form, select, input, iframe, button, script')) return 'unknown';
+    const links = content.querySelectorAll('a[href]').length;
+    const last = content.lastElementChild;
+    const sentence = last?.previousElementSibling;
+    if (links === 1 && last?.querySelector('a[href]') && sentence?.tagName === 'P' && !sentence.children.length && sentence.textContent?.trim()) return 'empty';
+    return links > 0 && links === content.querySelectorAll('li a[href]').length ? 'folder' : 'unknown';
+  };
+  const products = read('.product-thumb .image a[href], .product-thumb h4 a[href], .product-layout .image a[href], a[href*="route=product/product"][href*="product_id="]');
   return {
-    products: read('.product-thumb .image a[href], .product-thumb h4 a[href], .product-layout .image a[href], a[href*="route=product/product"][href*="product_id="]').map(String),
+    kind: kindOf(),
+    folder: read('#content li a[href]').map(String),
+    category: !!doc.querySelector('#product-category'),
+    others: read('a[href]', (a) => !a.closest('header, footer, #top, #menu')).filter((u) => (u.searchParams.has('route') ? /^product\/(?!product$)/.test(u.searchParams.get('route')!) : u.pathname !== root)).map(String),
+    sells: Array.from(doc.querySelectorAll('[onclick], input[name="product_id"]')).some((e) => !e.closest('header, footer, #top, #menu, .product-thumb, .product-layout') && !/^(?:wishlist|compare)\./.test(e.getAttribute('onclick') ?? '')),
+    listed: !!doc.querySelector('.product-thumb, .product-layout') || new Set(products.map((u) => u.searchParams.get('product_id'))).size > 1,
+    products: products.map(String),
     categories: read('#menu a[href], #information-sitemap #content a[href], a[href*="route=product/category"]').filter(list).map(String),
-    more: !!doc.querySelector('.pagination a[href]'),
+    more: !!doc.querySelector('.pagination a[href]') || cut,
   };
 }
 
@@ -253,8 +320,16 @@ export function productKey(address: string): string {
   } catch {
     // a bare "%" (/macbook-50%-off) or an old encoding
   }
-  return u.searchParams.get('product_id') ?? path.replace(/\/+$/, '').split('/').pop()!;
+  return u.searchParams.get('product_id') ?? path.split('/').filter(Boolean).pop() ?? '';
 }
+
+/** A list asked for with 100 products to a page puts that into its links, too. */
+const withLimit = (list: string, limit?: string): string => {
+  const u = new URL(list);
+  u.searchParams.delete('limit');
+  if (limit) u.searchParams.set('limit', limit);
+  return u.toString();
+};
 
 const parse = (text: string): Record<string, unknown> | undefined => {
   try {
@@ -281,15 +356,17 @@ export function readAddAnswer(body: string): { added: boolean; refused?: string;
 export function readCartPage(html: string): { keys: string[]; missing: boolean } {
   const three = [...html.matchAll(/\sname=["']quantity\[(\d+)\]["']/gi)].map((m) => m[1]!);
   const four = [...html.matchAll(/\sname=["']key["']\s+value=["'](\d+)["']/gi)].map((m) => m[1]!);
-  return { keys: [...new Set([...three, ...four])], missing: /class=["'][^"']*\btext-danger\b[^"']*["'][^>]*>\s*\*\*\*\s*</i.test(html) };
+  // The stars are all there is in their element: the tag that opens it stands right before them.
+  const stars = [...html.matchAll(/>\s*\*\*\*\s*</g)].map((m) => html.slice(html.lastIndexOf('<', m.index), m.index));
+  return { keys: [...new Set([...three, ...four])], missing: stars.some((tag) => hasClass(attributes(tag).class, 'text-danger')) };
 }
 
 /** The checkout (its first step in OpenCart 3) has its form, without the choice to buy as a guest. */
 export function asksForAccount(html: string): boolean {
-  const four = html.search(/<form\b[^>]*\sid=["']form-register["']/i);
-  if (four >= 0) return !/<input\b[^>]*\sname=["']account["']/i.test(html.slice(four));
-  const choices = html.match(/<input\b[^>]*\sname=["']account["'][^>]*>/gi) ?? [];
-  return choices.length > 0 && !choices.some((c) => /\svalue=["']guest["']/i.test(c));
+  const four = findTag(html, 'form', (a) => a.id === 'form-register');
+  if (four) return !findTag(html.slice(four.at), 'input', (a) => a.name === 'account');
+  const choices = [...tags(html, 'input')].map((t) => attributes(t.text)).filter((a) => a.name === 'account');
+  return choices.length > 0 && !choices.some((a) => a.value === 'guest');
 }
 
 /** Whether the shop closes its checkout for what is not in stock. The same for all products, so it is asked once. */
@@ -344,6 +421,7 @@ async function inStock(ctx: StepContext, html: string, facts: ProductFacts, dead
   return result;
 }
 
+const IS_HOME = /\sid=["']common-home["']/;
 const MAX_PRODUCTS = 30;
 const MAX_LISTS = 40;
 /** So many products that ask for an account are the whole shop. */
@@ -357,10 +435,20 @@ async function findProduct(ctx: StepContext): Promise<void> {
   const deadline = searchDeadline(ctx);
   const shop: StockRule = {};
   const seen = new Set<string>();
+  const known = new Set<string>();
+  const pages = new Opened();
+  /** Products in the shop's own lists. The homepage can also link to old ones, in a banner. */
+  const listed = new Set<string>();
+  const brokenInLists = () => pages.broken.filter((url) => listed.has(productKey(url)));
+  const lists = { known: new Set<string>(), read: new Set<string>(), opened: new Opened(), emptyCategories: 0, unclear: false, understood: false, sitemap: false };
+  /** Every list there is was read, and said in OpenCart's own words what is in it. */
+  const allListsRead = () => lists.sitemap && !lists.unclear && [...lists.known].every((list) => lists.read.has(list));
   const count = { looked: 0, soldOut: 0, noButton: 0, unknown: 0, personalised: 0 };
   let withChoices: { url: string; html: string; facts: ProductFacts }[] = [];
   let incomplete = false;
   const fallbacks: { kind: Fallback; url: string; name: string }[] = [];
+  /** From a link on the homepage, with a cart or a checkout that gives no clear answer. The lists are looked at first. */
+  let doubtful: { url: string; name: string } | undefined;
   const subscriptions: { url: string; html: string; facts: ProductFacts }[] = [];
   const take = (url: string, name: string): true => {
     if (name) ctx.info.product = name;
@@ -378,6 +466,7 @@ async function findProduct(ctx: StepContext): Promise<void> {
     if (answer === 'no') count.soldOut++;
     else if (answer === 'unknown') incomplete = true;
     else if (answer === 'choice' || facts.needsFile) count.personalised++;
+    else if (answer === 'unsure' && !listed.has(productKey(url)) && !lists.known.size) doubtful ??= { url, name: facts.name };
     else if (answer === 'yes' || answer === 'unsure') return take(url, facts.name);
     else {
       // Downloads and services: the checkout leaves out the delivery. And OpenCart asks for an account
@@ -397,21 +486,37 @@ async function findProduct(ctx: StepContext): Promise<void> {
     }
     return false;
   };
+  const late = () => outOfTime(Math.min(pages.end(ctx, deadline), pages.fine ? deadline : lists.opened.end(ctx, deadline)));
+  /** Looks at products of one page of the shop. */
   const look = async (links: string[]): Promise<boolean> => {
-    for (const url of links) {
+    let broken = 0;
+    for (const url of links) known.add(productKey(url));
+    let waiting = links;
+    for (let next = 0; next < waiting.length; ) {
+      const url = waiting[next++]!;
       if (seen.has(productKey(url))) continue;
-      if (seen.size >= MAX_PRODUCTS || outOfTime(deadline)) {
+      if (seen.size >= MAX_PRODUCTS || late()) {
         incomplete = true;
         return false;
       }
       seen.add(productKey(url));
-      const res = await ask(ctx, deadline, url);
-      if (!res || res.status !== 200) {
-        incomplete = true;
-        continue;
+      const sent = await send(ctx, deadline, url);
+      const res = sent === 'dropped' ? undefined : sent;
+      let facts = res?.status === 200 ? await ctx.page.evaluate(productInPage, res.text) : undefined;
+      if (res && facts && !facts.button && (await ctx.page.evaluate(nothingInPage, res.text))) facts = undefined;
+      if (sent) {
+        // A product address that leads to the homepage, or shows it, is as good as gone. So is one without anything on it.
+        const error = facts?.product ? undefined : !res ? DROPPED : (pageError(res.status, res.url, res.text) ?? (res.status === 200 && (!facts || IS_HOME.test(res.text)) ? NO_BUTTON : undefined));
+        pages.note(url, res?.status ?? 0, error);
+        if (error && ++broken === 1 && !pages.fine) {
+          waiting = spreadFirst(waiting.slice(next).filter((link) => !seen.has(productKey(link))));
+          next = 0;
+        }
       }
-      const facts = await ctx.page.evaluate(productInPage, res.text);
-      if (!facts.product) continue;
+      if (!res || !facts) incomplete = true;
+      // Enough of this list. Another one may have products that open.
+      if (!pages.fine && broken >= HANDFUL) return false;
+      if (!res || !facts?.product) continue;
       count.looked++;
       if (!facts.button) facts.purchase ? count.unknown++ : count.noButton++;
       else if (facts.exhausted) count.soldOut++;
@@ -425,38 +530,96 @@ async function findProduct(ctx: StepContext): Promise<void> {
   };
 
   const home = await ctx.page.evaluate(linksInPage, undefined);
+  /** The homepage has something JourneyGuard cannot read: a page the owner wrote, or a theme with its own product boxes. */
+  const homeMaySell = () => home.sells || home.others.some((link) => !lists.read.has(withLimit(link)) && !seen.has(productKey(link)));
   if (await look(home.products)) return;
-  let lists = home.categories;
-  if (!lists.length) {
+  const fromSitemap = async (): Promise<string[]> => {
     const map = await ask(ctx, deadline, await route(ctx, 'information/sitemap'));
-    if (map?.status === 200) lists = (await ctx.page.evaluate(linksInPage, map.text)).categories;
-  }
-  lists = [...new Set(lists)];
-  if (lists.length > MAX_LISTS) incomplete = true;
-  for (const list of spread(lists, MAX_LISTS)) {
-    if (outOfTime(deadline)) {
-      incomplete = true;
-      break;
+    lists.sitemap = map?.status === 200 && /\sid=["']information-sitemap["']/.test(map.text);
+    return map?.status === 200 ? (await ctx.page.evaluate(linksInPage, map.text)).categories : [];
+  };
+  const readLists = async (found: string[]): Promise<boolean> => {
+    const fresh = [...new Set(found.map((list) => withLimit(list)))].filter((list) => !lists.read.has(list));
+    for (const list of fresh) lists.known.add(list);
+    let waiting = spread(fresh, MAX_LISTS);
+    for (let asked = 0; waiting.length && asked < MAX_LISTS; asked++) {
+      const list = waiting[0]!;
+      waiting = waiting.slice(1);
+      // Broken products in the lists of the shop itself: that is enough to look at.
+      if (!pages.fine && brokenInLists().length >= HANDFUL) return false;
+      if (late()) {
+        incomplete = lists.unclear = true;
+        return false;
+      }
+      lists.read.add(list);
+      const sent = await send(ctx, deadline, withLimit(list, '100'));
+      const res = sent === 'dropped' ? undefined : sent;
+      if (!res || res.status >= 500) incomplete = true;
+      const page = res?.status === 200 ? await ctx.page.evaluate(linksInPage, res.text) : undefined;
+      if (!res) {
+        if (sent) lists.opened.note(list, 0, DROPPED);
+      } else if (page?.products.length) lists.opened.note(list, res.status, undefined);
+      else lists.opened.note(list, res.status, pageError(res.status, res.url, res.text) ?? ((await ctx.page.evaluate(nothingInPage, res.text)) ? noContent(list) : undefined));
+      if (!page) {
+        lists.unclear = true;
+        continue;
+      }
+      if (page.more) incomplete = true;
+      if (!page.products.length) {
+        if (page.kind === 'empty' && page.category) lists.emptyCategories++;
+        if (page.kind === 'folder') {
+          // Down before across: a shop with many levels can have its products on the lowest one only.
+          const below = page.folder.map((link) => withLimit(link)).filter((link) => !lists.read.has(link));
+          for (const link of below) lists.known.add(link);
+          const next = spread(below, 2);
+          waiting = [...new Set([...next, ...waiting, ...below])];
+        }
+        if (page.kind === 'unknown') lists.unclear = true;
+      }
+      if (page.listed) lists.understood = true;
+      for (const url of page.products) listed.add(productKey(url));
+      if (await look(page.products)) return true;
     }
-    const address = new URL(list);
-    address.searchParams.set('limit', '100');
-    const res = await ask(ctx, deadline, address.toString());
-    if (!res || res.status >= 500) incomplete = true;
-    if (res?.status !== 200) continue;
-    const found = await ctx.page.evaluate(linksInPage, res.text);
-    if (found.more) incomplete = true;
-    if (await look(found.products)) return;
-  }
+    if (waiting.length || fresh.length > MAX_LISTS) incomplete = true;
+    return false;
+  };
+  if (await readLists(home.categories)) return;
+  // The menu does not have to show every category.
+  if ((!home.categories.length || !count.looked) && brokenInLists().length < HANDFUL && (await readLists(await fromSitemap()))) return;
   if (await tryWithChoices()) return;
   if (fallBack()) return;
   withChoices = subscriptions;
   if ((await tryWithChoices()) || fallBack()) return;
 
+  if (!pages.fine) {
+    // One of them is broken for sure when the shop lists it, or when the lists do not open either. A handful
+    // of links is more than a forgotten banner, unless there are lists JourneyGuard cannot read.
+    const sure = brokenInLists()[0] ?? (!lists.opened.fine && (lists.opened.broken.length || pages.broken.length >= HANDFUL) ? pages.broken[0] : undefined);
+    if (sure && pages.allBroken(known.size)) {
+      await failAsSeen(ctx, sure, deadline, async () => ((await ctx.page.locator('#common-home').count()) || (await staysEmpty(ctx, deadline)) ? NO_BUTTON : undefined));
+    }
+  }
+  // A product that opens from an old link and cannot be bought changes nothing: behind the menu there is no shop.
+  if (lists.opened.allBroken(pages.fine ? HANDFUL : lists.known.size)) {
+    const list = lists.opened.broken[0]!;
+    await failAsSeen(ctx, list, deadline, async () => ((await staysEmpty(ctx, deadline)) ? noContent(list) : undefined));
+  }
+  if (doubtful) {
+    take(doubtful.url, doubtful.name);
+    return;
+  }
+  const limited = pages.limited ?? lists.opened.limited;
+  if (limited) throw new NotTestedError(rateLimited(limited));
+  // Refused, and nobody knows whether customers are. The browser may get in, or it says by whom it was refused.
+  const forbidden = pages.fine ? undefined : (pages.forbidden ?? (lists.opened.fine ? undefined : lists.opened.forbidden));
+  if (forbidden) await failAsSeen(ctx, forbidden, deadline);
   if (outOfTime(deadline)) throw new NotTestedError(TOO_SLOW);
-  if (!count.looked) throw new NotTestedError(NONE_FOUND);
+  // OpenCart has to say so in a category: a shop without any can sell from its homepage alone.
+  if (!count.looked) throw new NotTestedError(lists.emptyCategories && !listed.size && allListsRead() ? NO_PRODUCTS : NONE_FOUND);
   if (count.personalised) throw new NotTestedError(PERSONALISED);
   if (count.unknown) throw new NotTestedError(UNKNOWN_BUTTON);
-  if (incomplete) throw new NotTestedError(noneOf(count.looked));
+  // Without a list it can read, JourneyGuard has seen what the homepage shows, and not the shop.
+  if (incomplete || !(lists.understood || (allListsRead() && !homeMaySell()))) throw new NotTestedError(noneOf(count.looked));
   // Some extensions take the button away from what is sold out.
   if (!count.soldOut) throw new StepError(noButtons(count.noButton));
   throw new StepError(SOLD_OUT);
@@ -486,12 +649,13 @@ async function openProduct(ctx: StepContext, pinned: boolean): Promise<void> {
 const ADD_REQUEST = /[?&]route=checkout\/cart(?:[./|]|%7C)add\b/i;
 
 async function addToCart(ctx: StepContext): Promise<void> {
-  const answered = ctx.page.waitForResponse((r) => r.request().method() === 'POST' && ADD_REQUEST.test(r.url()), { timeout: ctx.timeoutMs }).catch(() => undefined);
-  await safeClick(ctx, locate(ctx.page, ADD_TO_CART), 'add to cart button', ctx.timeoutMs);
-  const response = await answered;
+  const response = await answerToClick(ctx, locate(ctx.page, ADD_TO_CART), 'add to cart button', (r) => r.request().method() === 'POST' && ADD_REQUEST.test(r.url()));
   await ctx.page.waitForLoadState('load', { timeout: ctx.timeoutMs }).catch(() => undefined);
   if (!response) return;
-  if (response.status() >= 400) throw new StepError(addFailed(response.status()));
+  if (response.status() >= 400) {
+    await assertNotKeptOut(response);
+    throw new StepError(addFailed(response.status()));
+  }
   // OpenCart 4 answers a crash with a redirect to error.html, which itself is HTTP 200.
   if (response.status() >= 300 && /(?:^|\/)error\.html\b/i.test((await response.headerValue('location').catch(() => null)) ?? '')) throw new StepError(ADD_CRASHED);
   const answer = readAddAnswer(await response.text().catch(() => ''));
@@ -506,7 +670,10 @@ async function openCart(ctx: StepContext, cartPath: string | undefined): Promise
   await gotoUrl(ctx, cartPath ? resolveUrl(ctx.baseUrl, cartPath) : await route(ctx, 'checkout/cart'), ctx.timeoutMs);
   await assertNoErrorPage(ctx);
   const lines = await ctx.page.locator(CART_LINES).count();
-  if (lines < 1) throw new StepError(added ? CART_LOST : CART_EMPTY);
+  if (lines < 1) {
+    assertNotLimited(ctx);
+    throw new StepError(added ? CART_LOST : CART_EMPTY);
+  }
   ctx.info.cartItems = lines;
 }
 
@@ -548,7 +715,10 @@ async function openCheckout(ctx: StepContext, checkoutPath: string | undefined, 
   const state = await ctx.page.waitForFunction(checkoutInPage, undefined, { timeout: ctx.timeoutMs }).then((s) => s.jsonValue(), () => false as const);
   // A page that died halfway can still print a form: an error page is a fault, whatever else it shows.
   await assertNoErrorPage(ctx);
-  if (state === 'guest') return guestForm(ctx);
+  if (state === 'guest') {
+    await assertFinished(ctx, response, (page) => findTag(page, 'form', (a) => a.id === 'form-register')?.at ?? page.search(/\sid=["']collapse-checkout-option["']/));
+    return guestForm(ctx);
+  }
   if (state === 'account' || state === 'login') return accountNeeded(ctx, response, state, subscription);
   if (state === 'cart') {
     if ((await ctx.page.locator(CART_LINES).count()) === 0) throw new StepError(CHECKOUT_LOST_CART);
@@ -558,7 +728,8 @@ async function openCheckout(ctx: StepContext, checkoutPath: string | undefined, 
     if (said && !pinned && !readCartPage(await ctx.page.content()).missing) throw new NotTestedError(notWithThis(said));
     throw new StepError(sentBack(said));
   }
-  if (!(await finishedByServer(response, /<body\b/))) throw new StepError(CUT_OFF);
+  assertNotLimited(ctx);
+  await assertFinished(ctx, response, /<body\b/, true);
   // OpenCart's own checkout without its form is broken. Anything else to fill in is a checkout extension.
   const own =
     (await ctx.page.locator('#form-register, #collapse-checkout-option, #checkout-payment-method').count()) > 0 &&
@@ -567,21 +738,33 @@ async function openCheckout(ctx: StepContext, checkoutPath: string | undefined, 
   throw new StepError(NO_FORM);
 }
 
+/** OpenCart 3 fetches the form by itself, without a closing tag that would show its end. The button stands below its last field. */
+async function formHasButton(ctx: StepContext): Promise<void> {
+  const button = await buttonThatLeadsOn(ctx, '#button-guest', '#collapse-payment-address');
+  if (button === 'none') throw new StepError(CUT_OFF);
+  if (button === 'other') throw new NotTestedError(UNKNOWN_CONTINUE);
+}
+
 /** OpenCart 3 asks "account or guest?" first and then fetches the form. Choosing "guest" stores nothing. */
 async function guestForm(ctx: StepContext): Promise<void> {
   const guest = ctx.page.locator('#collapse-checkout-option input[name="account"][value="guest"]');
-  if ((await guest.count()) === 0) return;
+  if ((await guest.count()) === 0) {
+    if ((await buttonThatLeadsOn(ctx, '#button-register', '#form-register')) !== 'own') throw new NotTestedError(UNKNOWN_CONTINUE);
+    return;
+  }
   await tick(ctx, guest);
+  // While its panel is still opening, a click on the button can miss it.
   await panelsAtRest(ctx);
   await safeClick(ctx, ctx.page.locator('#button-account'), 'continue button', ctx.timeoutMs);
   const email = ctx.page.locator('#collapse-payment-address input[name="email"]');
   const there = (state: 'attached' | 'visible', timeout: number) => email.waitFor({ state, timeout }).then(() => true, () => false);
   if (await there('attached', ctx.timeoutMs)) {
-    if (await there('visible', 3_000)) return;
+    if (await there('visible', 3_000)) return formHasButton(ctx);
     // The form came and its panel stayed shut: a customer opens it with a click on its title.
     await ctx.page.locator('a[href="#collapse-payment-address"]').click({ timeout: 3_000 }).catch(() => undefined);
-    if (await there('visible', 3_000)) return;
+    if (await there('visible', 3_000)) return formHasButton(ctx);
   }
+  assertNotLimited(ctx);
   throw new StepError(NO_FORM);
 }
 
@@ -594,7 +777,7 @@ async function guestForm(ctx: StepContext): Promise<void> {
 async function accountNeeded(ctx: StepContext, response: Response | null, state: 'account' | 'login', subscription: boolean): Promise<never> {
   if (state === 'login' && !response?.request().redirectedFrom()) throw new StepError(`Expected the checkout, but landed on ${ctx.page.url()}`);
   const mark = state === 'login' ? /id=["']account-login["']/ : /id=["'](?:form-register|collapse-checkout-option)["']/;
-  if (!(await finishedByServer(response, mark))) throw new StepError(CUT_OFF);
+  await assertFinished(ctx, response, mark, true);
   // OpenCart always asks for an account for a subscription and for a download, so that says nothing about
   // the shop's other products. Without a part for the delivery there is nothing to ship in the cart.
   if (state === 'account' && subscription) throw new NotTestedError(SUBSCRIPTION_NEEDS_ACCOUNT);

@@ -5,6 +5,8 @@ import { plain } from './presets/common.js';
 const KNOWN_AFTER = 3;
 /** A known method is missing when this many checks in a row, with the same product, did not find it. */
 const MISSING_AFTER = 2;
+/** No shop offers more. A page made to do harm can, and every method is compared with every remembered one. */
+const MAX_METHODS = 100;
 const DAY = 86_400_000;
 /** How long a method the owner was told about is not mentioned again, also when it comes and goes. */
 const SILENCE_MS = 30 * DAY;
@@ -59,7 +61,7 @@ const sameLabel = (a: string, b: string) => plain(a) === plain(b);
 export function observePayments(prev: PaymentMemory | undefined, snapshot: PaymentSnapshot | undefined, at: string): { memory: PaymentMemory | undefined; gone: RememberedMethod[] } {
   if (!snapshot?.methods.length) return { memory: prev, gone: [] };
   const now = Date.parse(at);
-  const offered = snapshot.methods;
+  const offered = snapshot.methods.slice(0, MAX_METHODS);
   const isOffered = (id: string) => offered.some((m) => m.id === id);
   const told = (prev?.told ?? []).filter((m) => Date.parse(m.until) > now);
   const sameCart = prev?.cart === snapshot.cart;

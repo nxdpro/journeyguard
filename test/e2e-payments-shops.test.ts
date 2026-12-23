@@ -29,8 +29,31 @@ describe('what a check of an unusual or broken shop teaches the payment memory',
     assert.deepEqual(run.payments!.methods, [card, cod]);
   });
 
+  test('a checkout in several steps that waits long for its totals: the list is read after the answer too', async () => {
+    const run = await woo('steps-review-slow', {}, { timeout: '15s' });
+    passes(run);
+    assert.deepEqual(run.payments?.methods, [card, cod]);
+  });
+
+  test('the list is the one a customer first sees, not the one after JourneyGuard chose another method', async () => {
+    const run = await woo('own-pay-button-fee');
+    passes(run);
+    assert.deepEqual(run.payments?.methods, [card, cod]);
+  });
+
+  test('an address that JourneyGuard had to give its cart belongs to what is learned; one it only asked about is taken back', async () => {
+    for (const mode of ['payment-after-address', 'blocks-payment-after-address'] as const) {
+      const run = await woo(mode);
+      passes(run);
+      assert.deepEqual(run.payments, { cart: '/product/espresso-blend/ > CY 1065', methods: [card, cod] }, mode);
+    }
+    const run = await woo('cod-with-postcode');
+    passes(run);
+    assert.deepEqual(run.payments, { cart: '/product/espresso-blend/', methods: [card] });
+  });
+
   test('a stage that failed or was "not tested" teaches nothing, also when the list was there to read', async () => {
-    const cases: [BreakMode, Record<string, unknown>?][] = [['no-delivery'], ['payment-hidden'], ['order-review-crash'], ['order-review-firewall'], ['steps-no-payment'], ['steps-review-crash'], ['min-order'], ['blocks-no-payment']];
+    const cases: [BreakMode, Record<string, unknown>?][] = [['no-delivery'], ['payment-hidden'], ['order-review-crash'], ['order-review-firewall'], ['steps-no-payment'], ['steps-review-crash'], ['min-order'], ['blocks-no-payment'], ['steps-script-gone'], ['payment-list-hidden'], ['steps-list-hidden'], ['order-button-hidden-badge'], ['payment-not-abroad'], ['payment-elsewhere-only']];
     for (const [mode, options] of cases) {
       const run = await woo(mode, options);
       assert.notEqual(run.status, 'passed', mode);

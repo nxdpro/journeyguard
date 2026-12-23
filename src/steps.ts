@@ -126,7 +126,10 @@ export async function assertNotBlocked(page: Page): Promise<void> {
 /** Turns Playwright's "<div …> intercepts pointer events" into an answer a site owner understands. */
 function coveredError(e: unknown, label: string): unknown {
   const msg = (e as Error)?.message ?? '';
-  const m = /(<[^>]{1,160}>)[^\n]*intercepts pointer events/.exec(msg);
+  const at = msg.indexOf('intercepts pointer events');
+  if (at < 0) return e;
+  // What covers it is named at the beginning of that line.
+  const m = /(<[^<>]{1,160}>)/.exec(msg.slice(msg.lastIndexOf('\n', at) + 1, at).slice(0, 2_000));
   if (!m) return e;
   return new NotTestedError(
     `Something on the page covers the ${label}, so it could not be clicked (${truncate(m[1]!, 120)}). Usually a cookie banner or pop-up JourneyGuard could not close.`,
@@ -229,16 +232,16 @@ export async function safeClick(ctx: StepContext, loc: Locator, label: string, t
 
 const SUBMIT_KEYS = /^(?:Enter|NumpadEnter|Space| |\r|\n)$/;
 
-/** Recognises firewall/bot-protection block pages, which say nothing about what real visitors see. */
 /** Statuses a web application firewall answers with when it challenges or blocks a visitor. */
 const FIREWALL_STATUSES = new Set([403, 415, 429, 503]);
 
-async function firewallName(response: Response, page: Page): Promise<string | undefined> {
+/** Recognises firewall/bot-protection block pages by the answer and its `content`: they say nothing about what real visitors see. */
+async function firewallName(response: Response, content: () => Promise<string>): Promise<string | undefined> {
   if (!FIREWALL_STATUSES.has(response.status())) return undefined;
   const headers = await response.allHeaders().catch(() => ({}) as Record<string, string>);
   if (headers['cf-mitigated']) return 'Cloudflare';
   if (headers['x-sucuri-block']) return 'Sucuri';
-  const html = await Promise.race([page.content().catch(() => ''), new Promise<string>((r) => setTimeout(() => r(''), 3_000))]);
+  const html = await Promise.race([content().catch(() => ''), new Promise<string>((r) => setTimeout(() => r(''), 3_000))]);
   // Only the block pages themselves count; a normal error page that loads a security plugin's assets does not.
   // Not /cdn-cgi/challenge-platform/scripts/: Cloudflare's bot detection injects that into ordinary pages too.
   if (/window\._cf_chl_opt|\/cdn-cgi\/challenge-platform\/h\/|<title>\s*(?:Attention Required! \| Cloudflare|Just a moment\.\.\.)\s*<\/title>/i.test(html)) return 'Cloudflare';
@@ -247,6 +250,15 @@ async function firewallName(response: Response, page: Page): Promise<string | un
   if (/imunify360-webshield|<title>[^<]*Imunify360/i.test(html)) return 'Imunify360';
   if (response.status() === 429) return 'Rate limiting';
   return undefined;
+}
+
+export const keptOut = (firewall: string, status: number, url: string): string =>
+  `${firewall} blocked the monitor (HTTP ${status}) on ${url}. Allow-list the monitor's IP address, or a secret header set for this site under "headers".`;
+
+/** The same for a request that a page sends by itself (add to cart): stops with "not tested" when a firewall answered it. */
+export async function assertNotKeptOut(response: Response): Promise<void> {
+  const firewall = await firewallName(response, () => response.text());
+  if (firewall) throw new NotTestedError(keptOut(firewall, response.status(), response.url()));
 }
 
 /** The page each platform shows for a shop in maintenance mode: a finished page with the owner's text, not a crash. */
@@ -288,12 +300,8 @@ export async function openPage(ctx: StepContext, target: string, timeout: number
   }
   const status = response?.status();
   if (response && status !== undefined && status >= 400) {
-    const firewall = await firewallName(response, ctx.page);
-    if (firewall) {
-      throw new NotTestedError(
-        `${firewall} blocked the monitor (HTTP ${status}) on ${url}. Allow-list the monitor's IP address, or a secret header set for this site under "headers".`,
-      );
-    }
+    const firewall = await firewallName(response, () => ctx.page.content());
+    if (firewall) throw new NotTestedError(keptOut(firewall, status, url));
     for (const [platform, selector] of status === 503 ? Object.entries(MAINTENANCE_PAGES) : []) {
       if ((await ctx.page.locator(selector).count().catch(() => 0)) === 0) continue;
       ctx.info.platform = platform;

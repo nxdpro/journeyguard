@@ -1,4 +1,5 @@
 import { gotoUrl, locate, NotTestedError, safeClick, StepError } from '../steps.js';
+import { siteRequest } from '../site-request.js';
 import { resolveUrl } from '../util.js';
 import { detectGateways, noFatalErrors, pageText, pollJson, recordLoadTime } from './common.js';
 import { label, optBool, optStr, type PresetBuilder } from './options.js';
@@ -58,11 +59,8 @@ export const shopifyPreset: PresetBuilder = (options, { lang }) => {
             custom: async (ctx) => {
               let handle = handleOption;
               if (!handle) {
-                const res = await ctx.page.request.get(resolveUrl(ctx.baseUrl, '/products.json?limit=50'), {
-                  failOnStatusCode: false,
-                  timeout: ctx.timeoutMs,
-                  headers: ctx.siteHeaders,
-                });
+                const res = await siteRequest(ctx, resolveUrl(ctx.baseUrl, '/products.json?limit=50'));
+                if (!res) throw new StepError('Could not list products (/products.json did not answer)');
                 if (!res.ok()) throw new StepError(`Could not list products (/products.json returned HTTP ${res.status()})`);
                 const { products = [] } = (await res.json().catch(() => ({}))) as { products?: ShopifyProduct[] };
                 const pick = products.find((p) => p.variants?.some((v) => v.available !== false));

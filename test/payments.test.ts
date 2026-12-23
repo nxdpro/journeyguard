@@ -305,7 +305,7 @@ describe('the notice about a payment method and the stored state', () => {
       await all(b, [...times(3, A(card, cod)), A(cod)]);
       b.hook(false);
       assert.equal(await b.check(A(cod)), '-');
-      assert.match(await b.dashboard(), /«Credit \/ debit card» is no longer offered/);
+      assert.match(await b.dashboard(), /“Credit \/ debit card” is no longer offered/);
       b.hook(true);
       assert.deepEqual(await all(b, [A(cod), A(cod)]), ['payment-change', '-']);
       assert.match(b.sent[0]!.text, /The last 3 checks/);
@@ -317,10 +317,10 @@ describe('the notice about a payment method and the stored state', () => {
       await all(b, [...times(3, A(card, cod)), A(cod)]);
       b.hook(false);
       assert.deepEqual(await all(b, [A(cod), B(cod)]), ['-', '-']);
-      assert.match(await b.dashboard(), /«Credit \/ debit card» is no longer offered/);
+      assert.match(await b.dashboard(), /“Credit \/ debit card” is no longer offered/);
       b.hook(true);
       assert.deepEqual(await all(b, [B(cod), B(cod)]), ['payment-change', '-']);
-      assert.match(await b.dashboard(), /«Credit \/ debit card» is no longer offered/);
+      assert.match(await b.dashboard(), /“Credit \/ debit card” is no longer offered/);
     });
   });
 
@@ -340,10 +340,10 @@ describe('the notice about a payment method and the stored state', () => {
     await bench(
       async (b) => {
         await all(b, [...times(3, A(card, cod)), ...times(2, A(cod))]);
-        assert.match(await b.dashboard(), /«Credit \/ debit card» is no longer offered at checkout/);
+        assert.match(await b.dashboard(), /“Credit \/ debit card” is no longer offered at checkout/);
         assert.deepEqual((await stateOf(b)).payments!.told.map((m) => m.id), ['stripe'], 'the note counts as told');
         await b.check(A(card, cod));
-        assert.match(await b.dashboard(), /«Credit \/ debit card» was missing from checkout for a while and is offered again/);
+        assert.match(await b.dashboard(), /“Credit \/ debit card” was missing from checkout for a while and is offered again/);
         const state = await b.engine.store.readState();
         for (const c of Object.values(state)[0]!.payments!.changes) c.at = new Date(Date.now() - 8 * DAY).toISOString();
         await b.engine.store.writeState(state);
@@ -383,7 +383,7 @@ describe('the notice about a payment method and the stored state', () => {
 
   test('the notice in en, el and es: what is gone, since when, what is offered, both readings, and expectPayments last', async () => {
     const says = {
-      en: [/«Credit \/ debit card» is no longer offered at checkout$/, /offered in 3 checks, the last time on/, /Offered now: Cash on delivery, IRIS \(new\)/, /you made this change yourself/, /expired keys/],
+      en: [/“Credit \/ debit card” is no longer offered at checkout$/, /offered in 3 checks, the last time on/, /Offered now: Cash on delivery, IRIS \(new\)/, /you made this change yourself/, /expired keys/],
       el: [/Ο τρόπος πληρωμής «Credit \/ debit card» δεν προσφέρεται πλέον στο ταμείο$/, /σε 3 ελέγχους, τελευταία φορά/, /Προσφέρονται τώρα: Cash on delivery, IRIS \(νέος\)/, /κάνατε εσείς αυτή την αλλαγή/, /κλειδιά που έληξαν/],
       es: [/«Credit \/ debit card» ya no se ofrece en el proceso de compra$/, /en 3 comprobaciones, la última vez/, /Se ofrecen ahora: Cash on delivery, IRIS \(nuevo\)/, /has hecho tú este cambio/, /claves caducadas/],
     };
@@ -412,7 +412,7 @@ describe('the notice about a payment method and the stored state', () => {
     assert.equal(linked.link, 'https://monitor.example.com/#demo%2Fwoocommerce', 'the note is on the journey');
     assert.match(linked.text, /\n\nhttps:\/\/monitor\.example\.com\/#demo%2Fwoocommerce$/);
     for (const html of [linked.telegramHtml, linked.emailHtml]) assert.match(html, /<a href="https:\/\/monitor\.example\.com\/#demo%2Fwoocommerce">/);
-    assert.match(msg.title, /«<b>Card<\/b>», «Cash on delivery» are no longer offered at checkout$/);
+    assert.match(msg.title, /“<b>Card<\/b>”, “Cash on delivery” are no longer offered at checkout$/);
     for (const html of [msg.telegramHtml, msg.emailHtml]) {
       assert.match(html, /&lt;b&gt;Card&lt;\/b&gt;/);
       assert.doesNotMatch(html, /<b>Card<\/b>/);

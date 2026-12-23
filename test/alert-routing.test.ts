@@ -170,6 +170,10 @@ describe('mistakes in the lists of channels are explained', () => {
     for (const to of ['${CLIENT_MAIL}', ['${CLIENT_MAIL}'], ['a@x.example', '${CLIENT_MAIL}']]) assert.deepEqual(problems(mail(to)), unset, String(to));
     for (const to of ['', [], [null]]) assert.deepEqual(problems(mail(to)), ['alerts[0]: "to" is required for email alerts']);
     assert.deepEqual(problems(mail(['a@x.example', '${CLIENT_MAIL}']), { CLIENT_MAIL: 'c@x.example' }), []);
+    // An empty default says that this recipient may be missing, but not that there may be none.
+    assert.deepEqual(problems(mail(['a@x.example', '${CLIENT_MAIL:-}'])), []);
+    assert.deepEqual(problems(mail('${CLIENT_MAIL:-}')), unset);
+    assert.deepEqual(problems(mail(['${CLIENT_MAIL:-}', '${SECOND:-}'])), ['alerts[0]: "to" is required for email alerts']);
   });
 
   test('a channel or a list that is indented one level too deep: the message says so and shows the right form', () => {

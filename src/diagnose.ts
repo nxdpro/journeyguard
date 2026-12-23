@@ -92,11 +92,22 @@ const RULES: Rule[] = [
       },
       Shopify: {
         detail: {
-          en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually a proxy such as Cloudflare in front of the shop and Shopify\'s own domain settings (Settings › Domains), or two redirects that point to each other (Online Store › Navigation › URL Redirects). Undo the last change to one of them.',
-          el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως ένας proxy όπως το Cloudflare μπροστά από το κατάστημα και οι ρυθμίσεις domain του Shopify (Settings › Domains), ή δύο ανακατευθύνσεις που δείχνουν η μία στην άλλη (Online Store › Navigation › URL Redirects). Αναιρέστε την τελευταία αλλαγή σε κάποιο από αυτά.',
-          es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente un proxy como Cloudflare delante de la tienda y los ajustes de dominio de Shopify (Settings › Domains), o dos redirecciones que apuntan la una a la otra (Online Store › Navigation › URL Redirects). Deshaz el último cambio en uno de ellos.',
+          en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually a proxy such as Cloudflare in front of the shop and Shopify\'s own domain settings (Settings › Domains), or two redirects that point to each other (Content › Menus › URL redirects). Undo the last change to one of them.',
+          el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως ένας proxy όπως το Cloudflare μπροστά από το κατάστημα και οι ρυθμίσεις domain του Shopify (Settings › Domains), ή δύο ανακατευθύνσεις που δείχνουν η μία στην άλλη (Content › Menus › URL redirects). Αναιρέστε την τελευταία αλλαγή σε κάποιο από αυτά.',
+          es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente un proxy como Cloudflare delante de la tienda y los ajustes de dominio de Shopify (Settings › Domains), o dos redirecciones que apuntan la una a la otra (Content › Menus › URL redirects). Deshaz el último cambio en uno de ellos.',
         },
       },
+    },
+  },
+  {
+    id: 'host-page',
+    severity: 'critical',
+    test: has(/Page shows an error: (?:Hosting account suspended|Domain expired|Default page of the web server)/),
+    title: { en: 'The web host shows a page of its own in place of the site', el: 'Ο πάροχος φιλοξενίας δείχνει δική του σελίδα στη θέση της ιστοσελίδας', es: 'El alojamiento muestra una página suya en lugar del sitio' },
+    detail: {
+      en: 'Visitors do not see your site at all. Usually the hosting account is suspended (an unpaid invoice, or a limit that was exceeded), the domain has expired, or the server no longer finds the files of the site after a move or an update. Log in to your account at the web host and at the company where the domain is registered, or call them.',
+      el: 'Οι επισκέπτες δεν βλέπουν καθόλου την ιστοσελίδα σας. Συνήθως ο λογαριασμός φιλοξενίας είναι σε αναστολή (απλήρωτο τιμολόγιο ή υπέρβαση κάποιου ορίου), το domain έχει λήξει, ή ο server δεν βρίσκει πια τα αρχεία της ιστοσελίδας μετά από μεταφορά ή ενημέρωση. Συνδεθείτε στον λογαριασμό σας στον πάροχο φιλοξενίας και στην εταιρεία όπου είναι κατοχυρωμένο το domain, ή τηλεφωνήστε τους.',
+      es: 'Los visitantes no ven tu sitio en absoluto. Lo habitual es que la cuenta de alojamiento esté suspendida (una factura sin pagar o un límite superado), que el dominio haya caducado o que el servidor ya no encuentre los archivos del sitio tras un traslado o una actualización. Entra en tu cuenta del alojamiento y en la de la empresa donde está registrado el dominio, o llámalos.',
     },
   },
   {
@@ -106,7 +117,7 @@ const RULES: Rule[] = [
     title: { en: 'The shop is in "coming soon" mode', el: 'Το κατάστημα είναι σε λειτουργία «Έρχεται σύντομα»', es: 'La tienda está en modo «Próximamente»' },
     detail: {
       en: 'Visitors see WooCommerce\'s announcement page and cannot buy; you do not notice it while you are logged in. To open the shop: WooCommerce › Settings › Site visibility › Live.',
-      el: 'Οι επισκέπτες βλέπουν τη σελίδα αναμονής του WooCommerce και δεν μπορούν να αγοράσουν· όσο είστε συνδεδεμένοι δεν το παρατηρείτε. Για να ανοίξει το κατάστημα: WooCommerce › Ρυθμίσεις › Ορατότητα ιστότοπου › Ζωντανά (Live).',
+      el: 'Οι επισκέπτες βλέπουν τη σελίδα αναμονής του WooCommerce και δεν μπορούν να αγοράσουν· όσο είστε συνδεδεμένοι δεν το παρατηρείτε. Για να ανοίξει το κατάστημα: WooCommerce › Ρυθμίσεις › Ορατότητα ιστοτόπου › Live.',
       es: 'Los visitantes ven la página de espera de WooCommerce y no pueden comprar; tú no lo notas mientras tienes la sesión iniciada. Para abrir la tienda: WooCommerce › Ajustes › Visibilidad del sitio › Activo (Live).',
     },
   },
@@ -147,26 +158,26 @@ const RULES: Rule[] = [
   {
     id: 'not-found',
     severity: 'critical',
-    test: has(/HTTP 404 on/),
+    test: has(/HTTP (?:404|410) on/),
     title: { en: 'A page is missing (HTTP 404)', el: 'Λείπει μια σελίδα (HTTP 404)', es: 'Falta una página (HTTP 404)' },
     detail: {
       en: 'The address in the message above does not exist any more. In WordPress, look in Pages › Trash and restore the page, or check whether its address was changed. If the page moved on purpose, write the new address in journeyguard.yml. If it is the cart or the checkout of a WooCommerce shop, also check WooCommerce › Settings › Advanced › Page setup.',
-      el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Στο WordPress, κοιτάξτε στις Σελίδες › Κάδος απορριμμάτων και επαναφέρετε τη σελίδα, ή ελέγξτε μήπως άλλαξε η διεύθυνσή της. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml. Αν πρόκειται για το καλάθι ή το ταμείο ενός καταστήματος WooCommerce, ελέγξτε και το WooCommerce › Ρυθμίσεις › Για προχωρημένους › Ρύθμιση σελίδας.',
+      el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Στο WordPress, κοιτάξτε στις Σελίδες › Διεγραμμένα και επαναφέρετε τη σελίδα, ή ελέγξτε μήπως άλλαξε η διεύθυνσή της. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml. Αν πρόκειται για το καλάθι ή το ταμείο ενός καταστήματος WooCommerce, ελέγξτε και το WooCommerce › Ρυθμίσεις › Για προχωρημένους › Ρύθμιση σελίδας.',
       es: 'La dirección del mensaje de arriba ya no existe. En WordPress, mira en Páginas › Papelera y restaura la página, o comprueba si cambió su dirección. Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml. Si es el carrito o el pago de una tienda WooCommerce, revisa también WooCommerce › Ajustes › Avanzado › Configuración de páginas.',
     },
     platforms: {
       PrestaShop: {
         detail: {
-          en: 'The address in the message above does not exist any more. Look in the back office whether the product or page was deleted or switched off, or whether its friendly URL was changed. For the cart and the checkout, look at Shop Parameters › Traffic & SEO, which has the addresses of these pages. If the page moved on purpose, write the new address in journeyguard.yml.',
-          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε το φιλικό URL. Για το καλάθι και το ταμείο, δείτε Παράμετροι Καταστήματος › Κίνηση & SEO, όπου βρίσκονται οι διευθύνσεις αυτών των σελίδων. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml.',
-          es: 'La dirección del mensaje de arriba ya no existe. Mira en el back office si el producto o la página se borró o se desactivó, o si cambió su URL amigable. Para el carrito y el proceso de compra, mira Parámetros de la tienda › Tráfico y SEO, donde están las direcciones de esas páginas. Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml.',
+          en: 'The address in the message above does not exist any more. Look in the back office whether the product or page was deleted or switched off, or whether its friendly URL was changed. For the cart and the checkout, look at Shop Parameters › Traffic & SEO, which has the addresses of these pages. If the page moved on purpose, write the new address in journeyguard.yml. When all pages but the homepage are missing, the friendly addresses have stopped working, usually because the file .htaccess was lost in an update or a move to another server: open Shop Parameters › Traffic & SEO and save the page, which writes the file again.',
+          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε το φιλικό URL. Για το καλάθι και το ταμείο, δείτε Παράμετροι Καταστήματος › Κίνηση & SEO, όπου βρίσκονται οι διευθύνσεις αυτών των σελίδων. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml. Όταν λείπουν όλες οι σελίδες εκτός από την αρχική, έχουν σταματήσει να λειτουργούν οι φιλικές διευθύνσεις, συνήθως επειδή χάθηκε το αρχείο .htaccess σε μια ενημέρωση ή σε μεταφορά σε άλλον server: ανοίξτε Παράμετροι Καταστήματος › Κίνηση & SEO και αποθηκεύστε τη σελίδα, ώστε να γραφτεί ξανά το αρχείο.',
+          es: 'La dirección del mensaje de arriba ya no existe. Mira en el back office si el producto o la página se borró o se desactivó, o si cambió su URL amigable. Para el carrito y el proceso de compra, mira Parámetros de la tienda › Tráfico y SEO, donde están las direcciones de esas páginas. Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml. Si faltan todas las páginas menos la de inicio, las direcciones amigables han dejado de funcionar, normalmente porque el archivo .htaccess se perdió en una actualización o al cambiar de servidor: abre Parámetros de la tienda › Tráfico y SEO y guarda la página, que vuelve a escribir el archivo.',
         },
       },
       OpenCart: {
         detail: {
-          en: 'The address in the message above does not exist any more. Look in the back office whether the product, category or page was deleted or switched off, or whether its address was changed (Design › SEO URL). If the page moved on purpose, write the new address in journeyguard.yml.',
-          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν, η κατηγορία ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε η διεύθυνσή της (Design › SEO URL). Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml.',
-          es: 'La dirección del mensaje de arriba ya no existe. Mira en el panel de administración si el producto, la categoría o la página se borró o se desactivó, o si cambió su dirección (Design › SEO URL). Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml.',
+          en: 'The address in the message above does not exist any more. Look in the back office whether the product, category or page was deleted or switched off, or whether its address was changed (Design › SEO URL). If the page moved on purpose, write the new address in journeyguard.yml. When all pages but the homepage are missing, the "SEO URLs" have stopped working, usually because the file .htaccess was lost in an update or a move to another server: OpenCart ships it as .htaccess.txt, which has to be renamed.',
+          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν, η κατηγορία ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε η διεύθυνσή της (Design › SEO URL). Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml. Όταν λείπουν όλες οι σελίδες εκτός από την αρχική, έχουν σταματήσει να λειτουργούν τα «SEO URLs», συνήθως επειδή χάθηκε το αρχείο .htaccess σε μια ενημέρωση ή σε μεταφορά σε άλλον server: το OpenCart το δίνει ως .htaccess.txt και χρειάζεται μετονομασία.',
+          es: 'La dirección del mensaje de arriba ya no existe. Mira en el panel de administración si el producto, la categoría o la página se borró o se desactivó, o si cambió su dirección (Design › SEO URL). Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml. Si faltan todas las páginas menos la de inicio, las «SEO URLs» han dejado de funcionar, normalmente porque el archivo .htaccess se perdió en una actualización o al cambiar de servidor: OpenCart lo incluye como .htaccess.txt, que hay que renombrar.',
         },
       },
       Shopify: {
@@ -211,9 +222,9 @@ const RULES: Rule[] = [
       OpenCart: {
         title: { en: 'Customers cannot choose a delivery method', el: 'Οι πελάτες δεν μπορούν να επιλέξουν τρόπο αποστολής', es: 'Los clientes no pueden elegir una forma de envío' },
         detail: {
-          en: 'No delivery method serves the address of the test guest, so the checkout ends there. Check that one is enabled and covers the geo zone and the weight (Extensions › Shipping). If you do not deliver to that address on purpose, set another one with the "guest" option.',
-          el: 'Κανένας τρόπος αποστολής δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε το ταμείο σταματά εκεί. Ελέγξτε ότι υπάρχει ένας ενεργός που καλύπτει τη γεωγραφική ζώνη (geo zone) και το βάρος (Extensions › Shipping). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
-          es: 'Ningún método de envío cubre la dirección del invitado de prueba, así que el proceso de compra termina ahí. Comprueba que haya uno activo que cubra la zona geográfica (geo zone) y el peso (Extensions › Shipping). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
+          en: 'No delivery method serves the address of the test guest, so the checkout ends there. Check that one is enabled and covers the geo zone and the weight (Extensions › Extensions › Shipping). If you do not deliver to that address on purpose, set another one with the "guest" option.',
+          el: 'Κανένας τρόπος αποστολής δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε το ταμείο σταματά εκεί. Ελέγξτε ότι υπάρχει ένας ενεργός που καλύπτει τη γεωγραφική ζώνη (geo zone) και το βάρος (Extensions › Extensions › Shipping). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
+          es: 'Ningún método de envío cubre la dirección del invitado de prueba, así que el proceso de compra termina ahí. Comprueba que haya uno activo que cubra la zona geográfica (geo zone) y el peso (Extensions › Extensions › Shipping). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
         },
       },
     },
@@ -309,7 +320,7 @@ const RULES: Rule[] = [
   {
     id: 'unreachable',
     severity: 'critical',
-    test: has(/ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_CONNECTION_RESET|ECONNREFUSED|Page did not load within/),
+    test: has(/ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|ECONNREFUSED|Page did not load within/),
     title: { en: 'The server is not responding', el: 'Ο server δεν απαντά', es: 'El servidor no responde' },
     detail: {
       en: 'The website did not answer in time. The server may be down or overloaded; contact your hosting provider.',
@@ -342,7 +353,7 @@ const RULES: Rule[] = [
   {
     id: 'wp-critical',
     severity: 'critical',
-    test: has(/WordPress critical error|PHP fatal error|critical error on (this|your) website|κρίσιμο σφάλμα|^\s*(fatal|parse) error:/im),
+    test: has(/WordPress critical error|PHP fatal error|PHP warnings instead of the page|critical error on (this|your) website|κρίσιμο σφάλμα|^\s*(fatal|parse) error:/im),
     title: { en: 'PHP/WordPress fatal error', el: 'Κρίσιμο σφάλμα PHP/WordPress', es: 'Error fatal de PHP/WordPress' },
     detail: {
       en: 'Usually caused by a plugin or theme update, or a PHP version change. Check the PHP error log and recently updated plugins.',
@@ -380,6 +391,17 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'database-query',
+    severity: 'critical',
+    test: has(/Database query error/),
+    title: { en: 'The database refuses what the site asks', el: 'Η βάση δεδομένων αρνείται όσα της ζητά η ιστοσελίδα', es: 'La base de datos rechaza lo que pide el sitio' },
+    detail: {
+      en: 'The site reaches its database, but one of its queries fails on every page, so customers see a PHP warning and nothing else. Usually a table is missing or damaged, or the space of your hosting plan is used up and the host only lets the database be read. Ask your hosting provider, or repair the tables (e.g. in phpMyAdmin).',
+      el: 'Η ιστοσελίδα συνδέεται με τη βάση δεδομένων, αλλά κάποιο ερώτημά της αποτυγχάνει σε κάθε σελίδα, οπότε οι πελάτες βλέπουν μόνο μια προειδοποίηση της PHP. Συνήθως λείπει ή έχει χαλάσει κάποιος πίνακας, ή έχει γεμίσει ο χώρος του πακέτου φιλοξενίας και ο πάροχος επιτρέπει μόνο την ανάγνωση της βάσης. Ρωτήστε την εταιρεία φιλοξενίας ή επιδιορθώστε τους πίνακες (π.χ. από το phpMyAdmin).',
+      es: 'El sitio llega a su base de datos, pero una de sus consultas falla en cada página, así que los clientes solo ven una advertencia de PHP. Lo habitual es que falte una tabla o esté dañada, o que se haya agotado el espacio de tu plan de alojamiento y el proveedor solo permita leer la base de datos. Pregunta a tu proveedor de alojamiento o repara las tablas (por ejemplo, en phpMyAdmin).',
+    },
+  },
+  {
     id: 'maintenance',
     severity: 'critical',
     test: has(/maintenance mode|briefly unavailable for scheduled maintenance/i),
@@ -411,7 +433,7 @@ const RULES: Rule[] = [
   {
     id: 'server-error',
     severity: 'critical',
-    test: (run, h) => /HTTP 5\d\d|Server gateway error|Internal server error|with its error page/.test(h) || (run.evidence?.httpStatus ?? 0) >= 500,
+    test: (run, h) => /HTTP 5\d\d|Server gateway error|Internal server error|with its error page|^The page is empty \(|The page shows nothing but|^The page opens without its content/m.test(h) || (run.evidence?.httpStatus ?? 0) >= 500,
     title: { en: 'Server error (5xx)', el: 'Σφάλμα server (5xx)', es: 'Error del servidor (5xx)' },
     detail: {
       en: 'The server failed while building the page. Check the server and PHP error logs around the time of this check.',
@@ -513,9 +535,9 @@ const RULES: Rule[] = [
     platforms: {
       OpenCart: {
         detail: {
-          en: 'A guest with the test address gets no payment method. Check in the back office (Extensions › Payments) that one is enabled, and its limits: the geo zone, the minimum total and the currency. An expired API key of the payment provider does the same.',
-          el: 'Ένας επισκέπτης με τη δοκιμαστική διεύθυνση δεν βλέπει κανέναν τρόπο πληρωμής. Ελέγξτε στο διαχειριστικό (Extensions › Payments) ότι υπάρχει ένας ενεργός, και τους περιορισμούς του: γεωγραφική ζώνη (geo zone), ελάχιστο ποσό και νόμισμα. Το ίδιο συμβαίνει όταν λήξει το API key του παρόχου πληρωμών.',
-          es: 'Un invitado con la dirección de prueba no recibe ningún método de pago. Comprueba en el panel de administración (Extensions › Payments) que haya uno activo, y sus límites: la zona geográfica (geo zone), el importe mínimo y la moneda. Una clave API caducada del proveedor de pagos tiene el mismo efecto.',
+          en: 'A guest with the test address gets no payment method. Check in the back office (Extensions › Extensions › Payments) that one is enabled, and its limits: the geo zone, the minimum total and the currency. An expired API key of the payment provider does the same.',
+          el: 'Ένας επισκέπτης με τη δοκιμαστική διεύθυνση δεν βλέπει κανέναν τρόπο πληρωμής. Ελέγξτε στο διαχειριστικό (Extensions › Extensions › Payments) ότι υπάρχει ένας ενεργός, και τους περιορισμούς του: γεωγραφική ζώνη (geo zone), ελάχιστο ποσό και νόμισμα. Το ίδιο συμβαίνει όταν λήξει το API key του παρόχου πληρωμών.',
+          es: 'Un invitado con la dirección de prueba no recibe ningún método de pago. Comprueba en el panel de administración (Extensions › Extensions › Payments) que haya uno activo, y sus límites: la zona geográfica (geo zone), el importe mínimo y la moneda. Una clave API caducada del proveedor de pagos tiene el mismo efecto.',
         },
       },
     },
@@ -677,6 +699,61 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'order-button-missing',
+    severity: 'critical',
+    test: has(/no button to place the order, so nobody can order/),
+    title: { en: 'Nobody can place an order', el: 'Κανείς δεν μπορεί να ολοκληρώσει παραγγελία', es: 'Nadie puede realizar un pedido' },
+    detail: {
+      en: 'The checkout opens and shows the payment methods, but the button that places the order is not there, or customers cannot see it. Usually a change to the theme, to its CSS or to a checkout plugin removes or hides it. Put a product in the cart, open the checkout in a private window and look below the payment methods. Then undo the last change to the theme or the plugins.',
+      el: 'Το ταμείο ανοίγει και δείχνει τους τρόπους πληρωμής, αλλά το κουμπί που ολοκληρώνει την παραγγελία λείπει ή οι πελάτες δεν το βλέπουν. Συνήθως το αφαιρεί ή το κρύβει μια αλλαγή στο θέμα, στο CSS του ή σε κάποιο plugin του ταμείου. Βάλτε ένα προϊόν στο καλάθι, ανοίξτε το ταμείο σε παράθυρο ανώνυμης περιήγησης και κοιτάξτε κάτω από τους τρόπους πληρωμής. Μετά αναιρέστε την τελευταία αλλαγή στο θέμα ή στα plugins.',
+      es: 'El proceso de compra se abre y muestra los métodos de pago, pero el botón que realiza el pedido no está, o los clientes no lo ven. Lo habitual es que lo quite o lo oculte un cambio en el tema, en su CSS o en un plugin del proceso de compra. Pon un producto en el carrito, abre el proceso de compra en una ventana privada y mira debajo de los métodos de pago. Después deshaz el último cambio en el tema o los plugins.',
+    },
+  },
+  {
+    id: 'order-button-hidden',
+    severity: 'warning',
+    test: has(/button that sends the order is hidden, and something else stands in its place/),
+    title: { en: 'The order button is hidden: please check now', el: 'Το κουμπί ολοκλήρωσης της παραγγελίας είναι κρυμμένο: ελέγξτε το τώρα', es: 'El botón de realizar el pedido está oculto: compruébalo ahora' },
+    detail: {
+      en: 'Put a product in the cart, open the checkout and look below the payment methods. If there is a button to order or to pay, for example one that belongs to the payment method, nothing is wrong: JourneyGuard does not recognise it, so please report it. If there is none, nobody can order: undo the last change to the theme or the plugins.',
+      el: 'Βάλτε ένα προϊόν στο καλάθι, ανοίξτε το ταμείο και κοιτάξτε κάτω από τους τρόπους πληρωμής. Αν υπάρχει κουμπί για παραγγελία ή πληρωμή, π.χ. ένα που ανήκει στον τρόπο πληρωμής, δεν υπάρχει πρόβλημα: το JourneyGuard δεν το αναγνωρίζει, οπότε αναφέρετέ το. Αν δεν υπάρχει κανένα, κανείς δεν μπορεί να παραγγείλει: αναιρέστε την τελευταία αλλαγή στο θέμα ή στα plugins.',
+      es: 'Pon un producto en el carrito, abre el proceso de compra y mira debajo de los métodos de pago. Si hay un botón para pedir o pagar, por ejemplo uno propio del método de pago, no pasa nada: JourneyGuard no lo reconoce, así que infórmanos. Si no hay ninguno, nadie puede hacer pedidos: deshaz el último cambio en el tema o los plugins.',
+    },
+  },
+  {
+    id: 'order-button-step',
+    severity: 'warning',
+    test: has(/button that sends the order is hidden by itself in a step/),
+    title: { en: 'The order button may stay hidden: please check now', el: 'Το κουμπί ολοκλήρωσης της παραγγελίας ίσως μένει κρυμμένο: ελέγξτε το τώρα', es: 'Puede que el botón de realizar el pedido siga oculto: compruébalo ahora' },
+    detail: {
+      en: 'Put a product in the cart and go through the steps of the checkout up to the last one. If the button to order appears there, nothing is wrong. If it does not, nobody can order: undo the last change to the theme or the plugins.',
+      el: 'Βάλτε ένα προϊόν στο καλάθι και προχωρήστε στα βήματα του ταμείου μέχρι το τελευταίο. Αν εκεί εμφανίζεται το κουμπί της παραγγελίας, δεν υπάρχει πρόβλημα. Αν δεν εμφανίζεται, κανείς δεν μπορεί να παραγγείλει: αναιρέστε την τελευταία αλλαγή στο θέμα ή στα plugins.',
+      es: 'Pon un producto en el carrito y avanza por los pasos del proceso de compra hasta el último. Si ahí aparece el botón para hacer el pedido, no pasa nada. Si no aparece, nadie puede hacer pedidos: deshaz el último cambio en el tema o los plugins.',
+    },
+  },
+  {
+    id: 'order-steps',
+    severity: 'warning',
+    test: has(/checkout comes in several steps, and a script of the page did not load/),
+    title: { en: 'The "next" button of the checkout may not work: please check now', el: 'Το κουμπί «Επόμενο» στο ταμείο ίσως δεν λειτουργεί: ελέγξτε το τώρα', es: 'Puede que el botón «siguiente» del proceso de compra no funcione: compruébalo ahora' },
+    detail: {
+      en: 'A file that the checkout page asks for is missing (it is named in the message above), often after an update that stopped halfway. Put a product in the cart, open the checkout and press "next". If nothing happens, nobody can buy: clear the cache of the site, and if that does not help, install the plugin in the file\'s address again. If you get as far as the payment, that file belongs to something else on the page.',
+      el: 'Λείπει ένα αρχείο που ζητά η σελίδα του ταμείου (φαίνεται στο μήνυμα παραπάνω), συχνά μετά από ενημέρωση που έμεινε στη μέση. Βάλτε ένα προϊόν στο καλάθι, ανοίξτε το ταμείο και πατήστε «Επόμενο». Αν δεν γίνει τίποτα, κανείς δεν μπορεί να αγοράσει: καθαρίστε το cache της ιστοσελίδας και, αν δεν βοηθήσει, εγκαταστήστε ξανά το plugin που φαίνεται στη διεύθυνση του αρχείου. Αν φτάσετε μέχρι την πληρωμή, το αρχείο ανήκει σε κάτι άλλο στη σελίδα.',
+      es: 'Falta un archivo que pide la página del proceso de compra (aparece en el mensaje de arriba), a menudo tras una actualización que quedó a medias. Pon un producto en el carrito, abre el proceso de compra y pulsa «siguiente». Si no ocurre nada, nadie puede comprar: vacía la caché del sitio y, si no basta, reinstala el plugin que aparece en la dirección del archivo. Si llegas hasta el pago, ese archivo pertenece a otra cosa de la página.',
+    },
+  },
+  {
+    id: 'payment-address',
+    severity: 'warning',
+    test: has(/offers no payment method while the customer has given no address|offers no payment method to a customer in/),
+    title: { en: 'Payment methods depend on the address: please check yours', el: 'Οι τρόποι πληρωμής εξαρτώνται από τη διεύθυνση: ελέγξτε τη δική σας', es: 'Los métodos de pago dependen de la dirección: comprueba la tuya' },
+    detail: {
+      en: 'Put a product in the cart and fill in the checkout with an address you deliver to. If payment methods appear, nothing is wrong. If none appear, nobody there can pay: look at WooCommerce › Settings › Payments, and at the countries and delivery methods each payment method is limited to. To have this checked on every run, set the default customer location in WooCommerce › Settings › General to the address of the shop.',
+      el: 'Βάλτε ένα προϊόν στο καλάθι και συμπληρώστε το ταμείο με μια διεύθυνση στην οποία στέλνετε. Αν εμφανιστούν τρόποι πληρωμής, δεν υπάρχει πρόβλημα. Αν δεν εμφανιστεί κανένας, οι πελάτες εκεί δεν μπορούν να πληρώσουν: δείτε στο WooCommerce › Ρυθμίσεις › Πληρωμές και σε ποιες χώρες και τρόπους αποστολής περιορίζεται κάθε τρόπος πληρωμής. Για να ελέγχεται σε κάθε έλεγχο, βάλτε τη διεύθυνση του καταστήματος στην «Προκαθορισμένη τοποθεσία πελάτη» (WooCommerce › Ρυθμίσεις › Γενικά).',
+      es: 'Pon un producto en el carrito y rellena el proceso de compra con una dirección a la que envías. Si aparecen métodos de pago, no pasa nada. Si no aparece ninguno, los clientes de allí no pueden pagar: mira WooCommerce › Ajustes › Pagos y a qué países y métodos de envío está limitado cada método de pago. Para que se compruebe siempre, pon la dirección de la tienda como ubicación del cliente por defecto en WooCommerce › Ajustes › General.',
+    },
+  },
+  {
     id: 'product-input',
     severity: 'info',
     test: has(/asks the customer to fill in a field before/),
@@ -763,14 +840,57 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'no-products',
+    severity: 'warning',
+    test: has(/No list of this shop shows a product/),
+    title: { en: 'The lists of the shop are empty', el: 'Οι λίστες του καταστήματος είναι άδειες', es: 'Las listas de la tienda están vacías' },
+    detail: {
+      en: 'The shop itself says in every list JourneyGuard opened that there is nothing in it. If your products should be there, an import or a stock sync has probably switched them off, or taken them out of their categories, all at once: look at the product list in the back office and at the last import. If the shop sells in another way, for example from a page of your own, set productUrl to a product customers buy there.',
+      el: 'Το ίδιο το κατάστημα γράφει σε κάθε λίστα που άνοιξε το JourneyGuard ότι δεν υπάρχει τίποτα μέσα. Αν τα προϊόντα σας έπρεπε να είναι εκεί, πιθανότατα μια εισαγωγή ή ένας συγχρονισμός αποθέματος τα απενεργοποίησε ή τα έβγαλε από τις κατηγορίες τους όλα μαζί: δείτε τη λίστα προϊόντων στη διαχείριση και την τελευταία εισαγωγή. Αν το κατάστημα πουλά με άλλον τρόπο, για παράδειγμα από δική σας σελίδα, ορίστε στο productUrl ένα προϊόν που αγοράζουν εκεί οι πελάτες.',
+      es: 'La propia tienda dice en cada lista que abrió JourneyGuard que no hay nada en ella. Si tus productos deberían estar ahí, lo más probable es que una importación o una sincronización de existencias los haya desactivado o sacado de sus categorías todos a la vez: revisa la lista de productos en la administración y la última importación. Si la tienda vende de otra forma, por ejemplo desde una página tuya, pon en productUrl un producto que los clientes compren ahí.',
+    },
+  },
+  {
+    id: 'home-instead',
+    severity: 'critical',
+    test: has(/^The homepage opens in place of /m),
+    title: { en: 'The pages of the shop lead to the homepage', el: 'Οι σελίδες του καταστήματος οδηγούν στην αρχική', es: 'Las páginas de la tienda llevan a la página de inicio' },
+    detail: {
+      en: 'Customers who click a category see the homepage again. Usually the friendly addresses have stopped working (the file .htaccess was lost) and a rule sends unknown addresses to the homepage, or a cache keeps one page for all addresses. Look at redirect rules, at .htaccess and at the cache.',
+      el: 'Οι πελάτες που ανοίγουν μια κατηγορία βλέπουν ξανά την αρχική σελίδα. Συνήθως έχουν σταματήσει να λειτουργούν οι φιλικές διευθύνσεις (χάθηκε το αρχείο .htaccess) και ένας κανόνας στέλνει τις άγνωστες διευθύνσεις στην αρχική, ή μια cache κρατά την ίδια σελίδα για όλες. Δείτε τους κανόνες ανακατεύθυνσης, το .htaccess και την cache.',
+      es: 'Los clientes que abren una categoría vuelven a ver la página de inicio. Lo habitual es que las direcciones amigables hayan dejado de funcionar (se perdió el archivo .htaccess) y una regla envíe las direcciones desconocidas al inicio, o que una caché guarde la misma página para todas. Revisa las reglas de redirección, el .htaccess y la caché.',
+    },
+  },
+  {
+    id: 'old-address',
+    severity: 'critical',
+    test: has(/^The shop's own address .* does not open/m),
+    title: { en: 'The shop still uses an address that does not exist', el: 'Το κατάστημα χρησιμοποιεί ακόμη μια διεύθυνση που δεν υπάρχει', es: 'La tienda sigue usando una dirección que no existe' },
+    detail: {
+      en: 'Every link and button of the shop leads to that address, so customers cannot get past the homepage. This happens after a move to another domain: open config.php and admin/config.php in the folder of the shop and put the new address into HTTP_SERVER and HTTPS_SERVER. If the address is right, check that its domain has not expired.',
+      el: 'Κάθε σύνδεσμος και κουμπί του καταστήματος οδηγεί σε αυτή τη διεύθυνση, οπότε οι πελάτες δεν προχωρούν πέρα από την αρχική σελίδα. Συμβαίνει μετά από μεταφορά σε άλλο domain: ανοίξτε τα config.php και admin/config.php στον φάκελο του καταστήματος και βάλτε τη νέα διεύθυνση στα HTTP_SERVER και HTTPS_SERVER. Αν η διεύθυνση είναι σωστή, ελέγξτε ότι δεν έχει λήξει το domain της.',
+      es: 'Todos los enlaces y botones de la tienda llevan a esa dirección, así que los clientes no pasan de la página de inicio. Ocurre al cambiar de dominio: abre config.php y admin/config.php en la carpeta de la tienda y pon la dirección nueva en HTTP_SERVER y HTTPS_SERVER. Si la dirección es correcta, comprueba que su dominio no haya caducado.',
+    },
+  },
+  {
     id: 'password',
     severity: 'critical',
     test: has(/password-protected/),
-    title: { en: 'The store is closed to the public', el: 'Το κατάστημα είναι κλειστό για το κοινό', es: 'La tienda está cerrada al público' },
+    title: { en: 'A page asks visitors for a password', el: 'Μια σελίδα ζητά κωδικό από τους επισκέπτες', es: 'Una página pide una contraseña a los visitantes' },
     detail: {
-      en: 'Remove the storefront password in Shopify (Online Store › Preferences) if the store should be open.',
-      el: 'Αφαιρέστε τον κωδικό του καταστήματος στο Shopify (Online Store › Preferences) αν το κατάστημα πρέπει να είναι ανοιχτό.',
-      es: 'Elimina la contraseña de escaparate en Shopify (Online Store › Preferences) si la tienda debe estar abierta.',
+      en: 'Visitors see a password form in place of the page. In WordPress, open Pages, edit that page and change its visibility from "Password protected" to public. If the shop runs on Shopify, remove the storefront password (Online Store › Preferences).',
+      el: 'Οι επισκέπτες βλέπουν μια φόρμα για κωδικό στη θέση της σελίδας. Στο WordPress ανοίξτε τις Σελίδες, επεξεργαστείτε αυτή τη σελίδα και αλλάξτε την ορατότητά της από «προστατευμένη με κωδικό» σε δημόσια. Αν το κατάστημα είναι στο Shopify, αφαιρέστε τον κωδικό του καταστήματος (Online Store › Preferences).',
+      es: 'Los visitantes ven un formulario de contraseña en lugar de la página. En WordPress, abre Páginas, edita esa página y cambia su visibilidad de «Protegida con contraseña» a pública. Si la tienda está en Shopify, elimina la contraseña de escaparate (Online Store › Preferences).',
+    },
+    platforms: {
+      Shopify: {
+        title: { en: 'The store is closed to the public', el: 'Το κατάστημα είναι κλειστό για το κοινό', es: 'La tienda está cerrada al público' },
+        detail: {
+          en: 'Remove the storefront password in Shopify (Online Store › Preferences) if the store should be open.',
+          el: 'Αφαιρέστε τον κωδικό του καταστήματος στο Shopify (Online Store › Preferences) αν το κατάστημα πρέπει να είναι ανοιχτό.',
+          es: 'Elimina la contraseña de escaparate en Shopify (Online Store › Preferences) si la tienda debe estar abierta.',
+        },
+      },
     },
   },
   {
@@ -801,9 +921,9 @@ const RULES: Rule[] = [
     test: has(/shows its prices only to customers who are logged in/),
     title: { en: 'Only logged-in customers can buy here', el: 'Μόνο συνδεδεμένοι πελάτες μπορούν να αγοράσουν εδώ', es: 'Aquí solo pueden comprar los clientes con sesión iniciada' },
     detail: {
-      en: 'The shop hides its prices from visitors (Customers › Groups › Visitor › "Show prices"), so there is no "Add to cart" button for them. This is common for wholesale shops and not a fault. JourneyGuard never logs in, so it checks only that the website opens: make a test purchase by hand from time to time. If guests should be able to buy, let the group Visitor see the prices.',
-      el: 'Το κατάστημα κρύβει τις τιμές από τους επισκέπτες (Πελάτες › Ομάδες › Επισκέπτης › «Εμφάνιση τιμών»), οπότε δεν υπάρχει γι\' αυτούς κουμπί «Προσθήκη στο καλάθι». Είναι συνηθισμένο σε καταστήματα χονδρικής και δεν είναι βλάβη. Το JourneyGuard δεν συνδέεται ποτέ, οπότε ελέγχει μόνο ότι ανοίγει η ιστοσελίδα: κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, επιτρέψτε στην ομάδα «Επισκέπτης» να βλέπει τις τιμές.',
-      es: 'La tienda oculta sus precios a los visitantes (Clientes › Grupos › Visitante › «Mostrar precios»), así que para ellos no hay botón «Añadir al carrito». Es habitual en tiendas mayoristas y no es una avería. JourneyGuard nunca inicia sesión, así que solo comprueba que la web se abre: haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, permite que el grupo Visitante vea los precios.',
+      en: 'The shop hides its prices from visitors (Shop Parameters › Customer Settings › Groups › Visitor › "Show prices"), so there is no "Add to cart" button for them. This is common for wholesale shops and not a fault. JourneyGuard never logs in, so it checks only that the website opens: make a test purchase by hand from time to time. If guests should be able to buy, let the group Visitor see the prices.',
+      el: 'Το κατάστημα κρύβει τις τιμές από τους επισκέπτες (Παράμετροι Καταστήματος › Ρυθμίσεις πελάτη › Ομάδες › Επισκέπτης, η πρώτη στη λίστα › «Εμφάνιση τιμών»), οπότε δεν υπάρχει γι\' αυτούς κουμπί «Προσθήκη στο καλάθι». Είναι συνηθισμένο σε καταστήματα χονδρικής και δεν είναι βλάβη. Το JourneyGuard δεν συνδέεται ποτέ, οπότε ελέγχει μόνο ότι ανοίγει η ιστοσελίδα: κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, επιτρέψτε στην ομάδα «Επισκέπτης» να βλέπει τις τιμές.',
+      es: 'La tienda oculta sus precios a los visitantes (Parámetros de la tienda › Configuración de Clientes › Grupos › Visitante › «Mostrar precios»), así que para ellos no hay botón «Añadir al carrito». Es habitual en tiendas mayoristas y no es una avería. JourneyGuard nunca inicia sesión, así que solo comprueba que la web se abre: haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, permite que el grupo Visitante vea los precios.',
     },
   },
   {
@@ -852,11 +972,12 @@ const RULES: Rule[] = [
     id: 'login-required',
     severity: 'info',
     test: has(/requires customers to log in before checkout/),
-    title: { en: 'Checkout is for logged-in customers only', el: 'Το ταμείο είναι μόνο για συνδεδεμένους πελάτες', es: 'El proceso de compra es solo para clientes con sesión iniciada' },
+    // Seen from outside, a rule of the shop, a plugin that closes the page and a wrong page in the settings look alike.
+    title: { en: 'The checkout asks visitors to log in', el: 'Το ταμείο ζητά από τους επισκέπτες να συνδεθούν', es: 'El proceso de compra pide a los visitantes que inicien sesión' },
     detail: {
-      en: 'This is how the shop is set up, not a fault: guest checkout is off and accounts cannot be created at checkout (WooCommerce › Settings › Accounts & Privacy). JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops at the login. Make a test purchase by hand from time to time. If guests should be able to buy, switch guest checkout back on.',
-      el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: η αγορά ως επισκέπτης είναι απενεργοποιημένη και δεν δημιουργείται λογαριασμός στο ταμείο (WooCommerce › Ρυθμίσεις › Απόρρητο & Λογαριασμοί). Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά στη σύνδεση. Κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, ενεργοποιήστε ξανά την αγορά ως επισκέπτης.',
-      es: 'Así está configurada la tienda, no es una avería: la compra como invitado está desactivada y no se pueden crear cuentas durante el proceso de compra (WooCommerce › Ajustes › Cuentas y privacidad). JourneyGuard entra como invitado, así que comprueba la web, los productos y el carrito y se detiene en el inicio de sesión. Haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, vuelve a activar la compra como invitado.',
+      en: 'The cart or the checkout page asks a guest to log in. If only customers with an account may buy in your shop, this is right: either guest checkout is off and accounts cannot be created at checkout (WooCommerce › Settings › Accounts & Privacy), or a membership plugin or a snippet keeps the cart or the checkout page for members. JourneyGuard visits as a guest, so it checks everything up to the login and stops there. Make a test purchase by hand from time to time. If guests should be able to buy, look at those settings, at the plugins that restrict pages, and at WooCommerce › Settings › Advanced: the cart and the checkout page chosen there must be the right ones.',
+      el: 'Το καλάθι ή η σελίδα του ταμείου ζητά από τον επισκέπτη να συνδεθεί. Αν στο κατάστημά σας αγοράζουν μόνο πελάτες με λογαριασμό, αυτό είναι σωστό: είτε η αγορά ως επισκέπτης είναι απενεργοποιημένη και δεν δημιουργείται λογαριασμός στο ταμείο (WooCommerce › Ρυθμίσεις › Απόρρητο & Λογαριασμοί), είτε κάποιο plugin για μέλη ή ένα snippet κρατά το καλάθι ή το ταμείο μόνο για μέλη. Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει τα πάντα μέχρι τη σύνδεση και σταματά εκεί. Κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, δείτε αυτές τις ρυθμίσεις, τα plugins που περιορίζουν σελίδες και το WooCommerce › Ρυθμίσεις › Για προχωρημένους: εκεί πρέπει να έχουν επιλεγεί οι σωστές σελίδες για το καλάθι και το ταμείο.',
+      es: 'El carrito o la página del proceso de compra pide a un invitado que inicie sesión. Si en tu tienda solo pueden comprar los clientes con cuenta, es correcto: o la compra como invitado está desactivada y no se pueden crear cuentas durante el proceso de compra (WooCommerce › Ajustes › Cuentas y privacidad), o un plugin de membresía o un fragmento de código reserva la página del carrito o la del proceso de compra a los miembros. JourneyGuard entra como invitado, así que comprueba todo hasta el inicio de sesión y ahí se detiene. Haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, revisa esos ajustes, los plugins que restringen páginas y WooCommerce › Ajustes › Avanzado: ahí deben estar elegidas las páginas correctas del carrito y del proceso de compra.',
     },
     platforms: {
       PrestaShop: {
@@ -869,7 +990,7 @@ const RULES: Rule[] = [
       OpenCart: {
         detail: {
           en: 'This is how the shop is set up, not a fault: guests cannot buy because Guest Checkout is off or prices show only after login (System › Settings › Edit › Option). JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops there. Test the checkout by hand after updates.',
-          el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: οι επισκέπτες δεν μπορούν να αγοράσουν επειδή το Guest Checkout είναι κλειστό ή οι τιμές φαίνονται μόνο μετά τη σύνδεση (System › Settings › Edit › Option). Το JourneyGuard επισκέπτεται ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά εκεί. Δοκιμάζετε το ταμείο με το χέρι μετά από ενημερώσεις.',
+          el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: οι επισκέπτες δεν μπορούν να αγοράσουν επειδή το Guest Checkout είναι κλειστό ή οι τιμές φαίνονται μόνο μετά τη σύνδεση (System › Settings › Edit › Option). Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά εκεί. Δοκιμάζετε το ταμείο με το χέρι μετά από ενημερώσεις.',
           es: 'Así está configurada la tienda, no es un fallo: los invitados no pueden comprar porque Guest Checkout está desactivado o los precios solo se muestran tras iniciar sesión (System › Settings › Edit › Option). JourneyGuard visita como invitado, así que comprueba el sitio, los productos y el carrito y se detiene ahí. Prueba el proceso de compra a mano después de las actualizaciones.',
         },
       },
@@ -884,6 +1005,17 @@ const RULES: Rule[] = [
       en: 'A step tried to press a "place order / pay" button. Remove that step, or run against a store in payment test mode with safeMode: false.',
       el: 'Ένα βήμα προσπάθησε να πατήσει κουμπί «Ολοκλήρωση παραγγελίας» ή «Πληρωμή». Αφαιρέστε το βήμα ή τρέξτε τον έλεγχο σε κατάστημα με πληρωμές σε test mode και safeMode: false.',
       es: 'Un paso intentó pulsar un botón de «realizar pedido / pagar». Elimina ese paso o ejecuta la comprobación en una tienda con el modo de prueba de pagos y safeMode: false.',
+    },
+  },
+  {
+    id: 'checkout-button',
+    severity: 'warning',
+    test: has(/found no button on the cart page that leads to the checkout/),
+    title: { en: 'No button to the checkout was found on the cart page', el: 'Δεν βρέθηκε κουμπί για το ταμείο στη σελίδα του καλαθιού', es: 'No se encontró un botón para finalizar la compra en la página del carrito' },
+    detail: {
+      en: 'Put a product in the cart and look for the button that leads to the checkout. If it is there, nothing is wrong: JourneyGuard does not recognise it, so please report it. If it is missing, undo the last change to the theme or the plugins. If a plugin of yours takes it away on purpose, for example until a minimum order is reached, set productUrl to a product that reaches the minimum.',
+      el: 'Βάλτε ένα προϊόν στο καλάθι και ψάξτε το κουμπί που οδηγεί στο ταμείο. Αν υπάρχει, δεν υπάρχει πρόβλημα: το JourneyGuard δεν το αναγνωρίζει, οπότε αναφέρετέ το. Αν λείπει, αναιρέστε την τελευταία αλλαγή στο θέμα ή στα plugins. Αν το κρύβει επίτηδες κάποιο plugin σας, π.χ. μέχρι να συμπληρωθεί η ελάχιστη παραγγελία, ορίστε στο productUrl ένα προϊόν που τη φτάνει.',
+      es: 'Pon un producto en el carrito y busca el botón que lleva a finalizar la compra. Si está, no pasa nada: JourneyGuard no lo reconoce, así que infórmanos. Si falta, deshaz el último cambio en el tema o los plugins. Si un plugin tuyo lo quita a propósito, por ejemplo hasta llegar al pedido mínimo, indica en productUrl un producto que alcance ese mínimo.',
     },
   },
   {
@@ -960,10 +1092,11 @@ export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   const ids = new Set(hints.map((h) => h.id));
   return hints.filter((h) => {
     if (h.id === 'layout-changed' && hints.some((o) => o.severity === 'critical')) return false;
-    if ((h.id === 'dns' || h.id === 'unreachable' || h.id === 'missing-files') && ids.has('wrong-address')) return false;
+    if ((h.id === 'dns' || h.id === 'unreachable' || h.id === 'missing-files') && (ids.has('wrong-address') || ids.has('old-address'))) return false;
+    if (h.id === 'wrong-address' && ids.has('old-address')) return false;
     if (h.id === 'not-found' && ids.has('permalinks')) return false;
     if (h.id === 'ajax' && (ids.has('permalinks') || ids.has('rest-closed') || ids.has('wrong-address'))) return false;
-    if ((h.id === 'server-error' || h.id === 'ajax') && ids.has('order-locked')) return false;
+    if ((h.id === 'server-error' || h.id === 'ajax' || h.id === 'forbidden') && ids.has('order-locked')) return false;
     if (h.id === 'server-error' && (ids.has('wp-critical') || ids.has('database') || ids.has('maintenance'))) return false;
     return true;
   });

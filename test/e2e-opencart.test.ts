@@ -31,6 +31,11 @@ for (const v of [3, 4] as const) {
       ['fourteen downloads before it', 'many-downloads', {}, 'iPhone'],
       ['a printed book with a download, which needs an account, before it', 'book-with-file', {}, 'iPhone'],
       ['products with a bare % or an old encoding in their address', 'bad-address', {}, 'iPhone'],
+      ['one product page that opens among those that crash', 'one-opens', {}, 'iPhone'],
+      ['product pages that die before one that opens', 'one-dies', {}, 'iPhone'],
+      ['a landing page of the owner, with the product pinned', 'landing', { productUrl: '/smartphone/iphone' }, 'iPhone'],
+      ['a theme without a closing html tag on any page', 'no-end-tag', {}, 'iPhone'],
+      ['45 brands whose products are one level deeper, beside empty categories', 'deep', {}, 'iPhone'],
       ['own cart and checkout addresses', 'none', { cartPath: '/index.php?route=checkout/cart', checkoutPath: '/index.php?route=checkout/checkout' }, 'iPhone'],
     ];
     for (const [what, mode, options, name] of healthy) {
@@ -101,6 +106,28 @@ for (const v of [3, 4] as const) {
       ['database', 'Website', v === 4 ? /Database connection error/ : /HTTP 500 on/, v === 4 ? 'database' : 'server-error'],
       ['sold-out', 'Products', /No product is in stock/, 'out-of-stock'],
       ['no-button', 'Products', /None of the 7 product pages .* has an add-to-cart button/, 'no-buy-buttons'],
+      ['product-crash', 'Products', crashed, 'server-error'],
+      ['product-gone', 'Products', /HTTP 404 on http:\S+product_id=49$/, 'not-found'],
+      ['product-blank', 'Products', /^The page is empty \(HTTP 200 on http:\S+product_id=49\)$/, 'server-error'],
+      ['product-text', 'Products', /^The page shows nothing but "Site error: the ionCube .*" \(HTTP 200 on/, 'server-error'],
+      ['product-home', 'Products', /^The product page has no add-to-cart button$/, 'add-to-cart'],
+      ['suspended', 'Website', /^Page shows an error: Hosting account suspended$/, 'host-page'],
+      ['product-dies', 'Products', /net::ERR_EMPTY_RESPONSE/, 'unreachable'],
+      ['product-loop', 'Products', /ERR_TOO_MANY_REDIRECTS\): http:\S+product_id=49$/, 'redirect-loop'],
+      ['all-loop', 'Products', /ERR_TOO_MANY_REDIRECTS\): http:\S+product_id=49$/, 'redirect-loop'],
+      ['product-elsewhere', 'Products', /to another address, which does not open: http:\/\/old-shop\.invalid/, 'wrong-address'],
+      ['product-forbidden', 'Products', /^HTTP 403 on http:\S+product_id=49$/, 'forbidden'],
+      ['product-empty', 'Products', /^The product page has no add-to-cart button$/, 'add-to-cart'],
+      ['pages-cut', 'Products', /^The product page has no add-to-cart button$/, 'add-to-cart'],
+      // The same without a product on the homepage.
+      ['pages-cut-bare', 'Products', /^The page opens without its content: http:\S+path=20$/, 'server-error'],
+      ['old-address', 'Products', /^The shop's own address http:\/\/old-shop\.invalid does not open \(net::ERR_NAME_NOT_RESOLVED\)/, 'old-address'],
+      ['query-failed', 'Website', /Database query error/, 'database-query'],
+      ['no-rewrite', 'Products', /HTTP 404 on http:\S+\/smartphone\/samsung-galaxy-tab$/, 'permalinks'],
+      // The slideshow links to a product by its number, and that address still opens.
+      ['no-rewrite-banner', 'Products', /HTTP 404 on http:\S+\/brand-1$/, 'permalinks'],
+      // The homepage has no product, and the menu leads nowhere.
+      ['categories-gone', 'Products', /HTTP 404 on http:\S+\/desktops$/, 'permalinks'],
       ['add-crash', 'Add to cart', v === 4 ? /answered with its error page/ : /add-to-cart request failed \(HTTP 500\)/, 'add-to-cart'],
       ['add-refused', 'Add to cart', /refused .*could not be found/, 'add-to-cart'],
       ['script-gone', 'Add to cart', /cart is still empty/, 'add-to-cart'],
@@ -110,6 +137,7 @@ for (const v of [3, 4] as const) {
       ['checkout-step', 'Checkout', /without the checkout form/, 'checkout-form-missing'],
       ['checkout-empty', 'Checkout', /without the checkout form/, 'checkout-form-missing'],
       ['checkout-cut', 'Checkout', /cut off/, 'checkout-cut-off'],
+      ['checkout-short', 'Checkout', /cut off/, 'checkout-cut-off'],
       ['guest-off-cut', 'Checkout', /cut off/, 'checkout-cut-off'],
       ['guest-off-empty', 'Checkout', /without the checkout form/, 'checkout-form-missing'],
       ['login-cut', 'Checkout', /cut off/, 'checkout-cut-off'],
@@ -140,7 +168,28 @@ for (const v of [3, 4] as const) {
 
   describe(`OpenCart ${v}: not sure means "not tested"`, () => {
     const unsure: [ShopMode, string, RegExp, string][] = [
-      ['empty-shop', 'Products', /could not find a product/, ''],
+      // Nothing in any list, and an old picture on the homepage that still links to a product.
+      ['empty-shop', 'Products', /^No list of this shop shows a product/, 'no-products'],
+      // The same homepage, but the lists are those of a theme nobody knows.
+      ['own-theme', 'Products', /could not find a product/, ''],
+      // The banner on the homepage shows a product that is sold out, and nobody can read the lists.
+      ['own-theme-sold-out', 'Products', /None of the 1 products .* there may be others/, ''],
+      // Nothing in any list, and a homepage that leads to a product in the owner's own words.
+      ['landing', 'Products', /could not find a product/, ''],
+      // Beside it, a picture with a product that is sold out.
+      ['landing-old-banner', 'Products', /None of the 1 products .* there may be others/, ''],
+      ['own-home', 'Products', /^No list of this shop shows a product.* set productUrl/, 'no-products'],
+      // The pages are filled by a script.
+      ['script-pages', 'Products', /could not find a product/, ''],
+      // No list at all, only an old link on the homepage.
+      ['old-banner', 'Products', /could not find a product/, ''],
+      // The products are in a category that was not opened.
+      ['mostly-empty', 'Products', /could not find a product/, ''],
+      ['products-refused', 'Products', /Rate limiting blocked the monitor/, 'bot-protection'],
+      ['add-limited', 'Add to cart', /Rate limiting blocked the monitor/, 'bot-protection'],
+      ['guest-off-no-end-tag', 'Checkout', /requires customers to log in before checkout/, 'login-required'],
+      ['only-the-monitor', 'Products', /could not find a product/, ''],
+      ['own-continue', 'Checkout', /no button to go on that JourneyGuard knows/, ''],
       ['only-files', 'Products', /has to be personalised/, ''],
       ['many-sold-out', 'Products', /None of the 30 products/, ''],
       // Only the last of 45 has a button.
@@ -163,10 +212,11 @@ for (const v of [3, 4] as const) {
         assert.equal(run.attempts, 1);
         assert.equal(run.stages.find((s) => s.status === 'not_tested')!.name, stage);
         assert.match(stageReason(run, stage), reason);
-        assert.equal(run.info.loginRequired, hint ? true : undefined);
-        if (hint) assert.ok(run.hints.some((h) => h.id === hint && /Guest Checkout/.test(h.detail)), JSON.stringify(run.hints));
+        const login = hint === 'login-required';
+        assert.equal(run.info.loginRequired, login ? true : undefined);
+        if (hint) assert.ok(run.hints.some((h) => h.id === hint && (!login || /Guest Checkout/.test(h.detail))), JSON.stringify(run.hints));
         for (const lang of ['el', 'es'] as const) assert.notEqual(localizeError(stageReason(run, stage), lang), stageReason(run, stage), lang);
-        assert.equal(loginStop(run), hint ? 'Checkout' : undefined);
+        assert.equal(loginStop(run), login ? 'Checkout' : undefined);
         assert.deepEqual(shops[v].stored(), NOTHING);
       });
     }
@@ -187,6 +237,13 @@ for (const v of [3, 4] as const) {
       const unknown = await check(v, 'none', { fillCheckout: true, guest: { country_id: 'Atlantis' } });
       assert.equal(unknown.status, 'warning', why(unknown));
       assert.match(stageReason(unknown, 'Payment'), /did not accept the test guest: "country_id: Atlantis"/);
+    });
+
+    test('details that would register a customer are never filled in', async () => {
+      const guest = { account: '1', password: 'secret-1234', confirm: 'secret-1234', agree: '1' };
+      const run = await check(v, 'none', { fillCheckout: true, guest });
+      assert.equal(run.status, 'passed', why(run));
+      assert.deepEqual(shops[v].stored(), { orders: 0, accounts: 0, details: 1 });
     });
 
     const faults: [ShopMode, RegExp, string][] = [
@@ -318,4 +375,16 @@ test('OpenCart: a slow shop does not run the search over the time of its step', 
   assert.equal(run.status, 'warning', why(run));
   assert.match(stageReason(run, 'Products'), /answers so slowly/);
   for (const lang of ['el', 'es'] as const) assert.notEqual(localizeError(stageReason(run, 'Products'), lang), stageReason(run, 'Products'), lang);
+});
+
+test('OpenCart 3: a step of the checkout that the monitor asked for too often is no missing form', async () => {
+  const run = await check(3, 'steps-limited');
+  assert.equal(run.status, 'warning', why(run));
+  assert.match(stageReason(run, 'Checkout'), /Rate limiting blocked the monitor/);
+});
+
+test('OpenCart: a shop whose product pages crash slowly fails with the crash, not with its slowness', async () => {
+  const run = await check(3, 'slow-crash', {}, { timeout: '8s' });
+  assert.equal(run.failedStage, 'Products', why(run));
+  assert.match(error(run), /HTTP 500 on/);
 });

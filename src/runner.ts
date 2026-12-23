@@ -19,7 +19,7 @@ import { assertNotBlocked, describeStep, executeStep, NotTestedError, StepError 
 import { guardScript, orderRequestReason, SafetyError, isCheckoutUpdate } from './safety.js';
 import { diagnose } from './diagnose.js';
 import { NOT_REACHED } from './i18n.js';
-import { parseDuration, redact, slugify, truncate } from './util.js';
+import { clean, parseDuration, redact, sameHost, slugify, truncate } from './util.js';
 
 export interface RunOptions {
   settings: Settings;
@@ -47,6 +47,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * How much of a text of the site is kept. A page can make a message or an address of many megabytes, and
+ * what is kept is read again and again: for hints, translations, messages and the dashboard.
+ */
+const LONGEST_KEPT = 2_000;
+/** A text or an address of the site, fit to be stored, printed and sent: no secrets, nothing invisible, not endless. */
+const kept = (text: string, max = LONGEST_KEPT) => truncate(clean(redact(text.slice(0, 100_000))), max);
+
 function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   return Promise.race([
@@ -55,15 +63,6 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
       timer = setTimeout(() => reject(new StepError(`The page stopped responding during this step (no result after ${Math.round(ms / 1000)}s)`)), ms);
     }),
   ]).finally(() => clearTimeout(timer));
-}
-
-/** Same site, ignoring a leading "www." so headers survive the usual www redirect. */
-function sameSite(url: string, siteHost: string): boolean {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '') === siteHost;
-  } catch {
-    return false;
-  }
 }
 
 export function newRunId(date = new Date()): string {
@@ -92,10 +91,11 @@ async function newContext(browser: Browser, settings: Settings, site: ResolvedSi
   // Extra headers (the X-JourneyGuard marker and any allow-list secrets) go only to the monitored
   // site. Sent to third parties they would leak secrets and trigger CORS preflights that real
   // visitors never cause, breaking payment widgets and analytics for the monitor only.
+  // Known limit: the browser repeats them by itself when the site redirects to another host. It does not
+  // ask here again, and fetching the page outside the browser would show firewalls another client.
   const headers = { ...settings.headers, ...site.headers };
   const hasHeaders = Object.keys(headers).length > 0;
   if (hasHeaders || settings.safeMode) {
-    const siteHost = new URL(site.url).hostname.replace(/^www\./, '');
     await context.route('**/*', async (route) => {
       const request = route.request();
       if (settings.safeMode) {
@@ -109,7 +109,7 @@ async function newContext(browser: Browser, settings: Settings, site: ResolvedSi
           return route.abort('blockedbyclient').catch(() => undefined);
         }
       }
-      if (!hasHeaders || !sameSite(request.url(), siteHost)) return route.continue().catch(() => undefined);
+      if (!hasHeaders || !sameHost(request.url(), site.url)) return route.continue().catch(() => undefined);
       const all = await request.allHeaders().catch(() => request.headers());
       // The client hint would still say "HeadlessChrome" and undo the user agent above.
       if (all['sec-ch-ua']) all['sec-ch-ua'] = all['sec-ch-ua'].replace(/HeadlessChrome/g, 'Chromium');
@@ -122,14 +122,15 @@ async function newContext(browser: Browser, settings: Settings, site: ResolvedSi
 
 async function captureEvidence(page: Page, dir: string, consoleErrors: string[], failedRequests: FailedRequest[], status?: number): Promise<Evidence> {
   const evidence: Evidence = {
-    url: page.url(),
+    url: kept(page.url()),
     httpStatus: status,
     consoleErrors: consoleErrors.slice(-20),
     failedRequests: failedRequests.slice(-30),
   };
   // Every call is bounded: a page stuck in an endless script must not stall the monitor.
-  evidence.title = await withTimeout(page.title(), 3_000, undefined);
-  evidence.textSample = truncate((await withTimeout(page.locator('body').innerText({ timeout: 3_000 }), 4_000, '')).trim(), 3_000);
+  const title = await withTimeout(page.title(), 3_000, undefined);
+  evidence.title = title === undefined ? undefined : kept(title, 500);
+  evidence.textSample = truncate(clean((await withTimeout(page.locator('body').innerText({ timeout: 3_000 }), 4_000, '')).trim().slice(0, 100_000), true), 3_000);
   await mkdir(dir, { recursive: true }).catch(() => undefined);
   const shot = await withTimeout(page.screenshot({ path: path.join(dir, 'failure.png'), timeout: 10_000 }).then(() => true), 12_000, false);
   if (shot) evidence.screenshot = 'failure.png';
@@ -168,21 +169,21 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
   const failedRequests: FailedRequest[] = [];
   let lastStatus: number | undefined;
   page.on('console', (m) => {
-    if (m.type() === 'error') consoleErrors.push(truncate(m.text(), 500));
+    if (m.type() === 'error') consoleErrors.push(kept(m.text(), 500));
   });
-  page.on('pageerror', (e) => consoleErrors.push(truncate(`Uncaught ${e.name}: ${e.message}`, 500)));
+  page.on('pageerror', (e) => consoleErrors.push(kept(`Uncaught ${e.name}: ${e.message}`, 500)));
   page.on('requestfailed', (r) => {
     const failure = r.failure()?.errorText ?? 'failed';
     // Aborted requests are usually the page navigating away, not a fault.
     if (failure.includes('ERR_ABORTED')) return;
     // Stopped by safe mode: the site has nothing to do with it.
     if (failure.includes('ERR_BLOCKED_BY_CLIENT')) return;
-    failedRequests.push({ url: redact(r.url()), method: r.method(), failure, resourceType: r.resourceType() });
+    failedRequests.push({ url: kept(r.url()), method: r.method(), failure, resourceType: r.resourceType() });
   });
   page.on('response', (r) => {
     const req = r.request();
     if (req.isNavigationRequest() && req.frame() === page.mainFrame()) lastStatus = r.status();
-    if (r.status() >= 400) failedRequests.push({ url: redact(r.url()), method: req.method(), status: r.status(), resourceType: req.resourceType() });
+    if (r.status() >= 400) failedRequests.push({ url: kept(r.url()), method: req.method(), status: r.status(), resourceType: req.resourceType() });
   });
 
   const info: Record<string, string | number | boolean> = {};
@@ -228,8 +229,8 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
         timeoutMs: timeout,
         safeMode: settings.safeMode,
         info,
-        recordPayments: (snapshot) => (offered = snapshot),
-        warn: (m) => warnings.push(m),
+        recordPayments: (snapshot) => (offered = { ...snapshot, methods: snapshot.methods.map((m) => ({ ...m, label: kept(m.label, 200) })) }),
+        warn: (m) => warnings.push(kept(m)),
         lastStatus: () => lastStatus,
         failedRequests: () => failedRequests,
         siteHeaders: { ...settings.headers, ...site.headers },
@@ -260,7 +261,7 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
         }
         const message = timedOut
           ? 'The page stopped responding (the journey exceeded its time budget)'
-          : redact(err.message.split('\n')[0] ?? String(err));
+          : kept(err.message.split('\n')[0] ?? String(err));
         if (err instanceof NotTestedError) {
           steps.push({ name: describeStep(step), status: 'warning', durationMs: Date.now() - t0, error: message });
           stageNotTested = message;
@@ -311,6 +312,8 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
   let status: RunStatus = 'passed';
   if (failedStage) status = 'failed';
   else if (runtimeNotTested || stages.some((s) => s.status === 'warning')) status = 'warning';
+
+  for (const [key, value] of Object.entries(info)) if (typeof value === 'string') info[key] = kept(value);
 
   const run: Omit<RunResult, 'attempts'> = {
     id: runId,
