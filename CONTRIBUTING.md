@@ -16,7 +16,7 @@ Thanks for helping small businesses catch broken checkouts and forms before thei
 git clone https://github.com/nxdpro/journeyguard && cd journeyguard
 npm install
 npx playwright install chromium
-npm test                     # builds, then runs unit + end-to-end tests against the bundled demo shop
+npm test                     # builds, then runs unit + end-to-end tests against the demo shop and imitations of PrestaShop and OpenCart
 npm run demo                 # try your changes interactively
 ```
 
@@ -31,10 +31,11 @@ The code is TypeScript (ES modules, Node 22+). Useful places:
 | `src/alerts/` | Telegram, Discord, Slack, email, webhook |
 | `src/demo/shop.ts` | Demo shop with break modes, used by tests and `journeyguard demo` |
 | `test/` | `node:test` suites |
+| `lab/` | Real WooCommerce, PrestaShop and OpenCart shops in Docker, to try a preset on and to break on purpose |
 
 ## Rules of thumb
 
-1. **Every new failure you detect gets a demo-shop break mode and an end-to-end test.** That is how we keep false alarms out.
+1. **Every new failure you detect gets a break mode (in the demo shop, or in the imitation shops under `test/helpers/`) and an end-to-end test.** That is how we keep false alarms out.
 2. **Safety first.** Nothing may place an order, take a payment or bypass a CAPTCHA by default.
 3. **Plain language.** Messages are read by shop owners, not only developers. Say what is broken and what to do.
 4. Keep dependencies few. Ask in an issue before adding one.
@@ -47,8 +48,8 @@ The code is TypeScript (ES modules, Node 22+). Useful places:
 
 ## Releasing (maintainers)
 
-1. Set the new version in `package.json` and `package-lock.json` (`npm version 0.2.0 --no-git-tag-version`), move the *Unreleased* notes in `CHANGELOG.md` under `## [0.2.0] - <date>` and update the links at the bottom of the changelog. For a new minor version, also update the image tag in `docker-compose.yml`.
+1. Set the new version in `package.json` and `package-lock.json` (`npm version 0.4.0 --no-git-tag-version`), move the *Unreleased* notes in `CHANGELOG.md` under `## [0.4.0] - <date>` and update the links at the bottom of the changelog. For a new minor version, also update the image tag in `docker-compose.yml` and `docs/deployment.md`, the example of the `image` input in `action.yml`, and the `@v…` examples in both READMEs and `docs/github-action.md` (`scripts/test-action.sh` checks one of them, so change it there too).
 2. Merge to `main` and wait for CI.
-3. Actions → **Release** → **Run workflow**. It tests again, tags `v0.2.0`, publishes the Docker image (and npm, when `NPM_TOKEN` is set) and creates the GitHub release with the changelog section as notes. Pushing a `v0.2.0` tag does the same. Versions with a suffix such as `0.2.0-beta.1` become pre-releases and never move `latest`. If a job fails, fix the cause and use **Re-run failed jobs** on that run; a second **Run workflow** for a version that is already out is refused. Do not create releases on the Releases page: the workflow does it.
+3. Actions → **Release** → **Run workflow**. It tests again, tags `v0.4.0`, publishes the Docker image (and npm, when `NPM_TOKEN` is set) and creates the GitHub release with the changelog section as notes. Pushing a `v0.4.0` tag does the same. Versions with a suffix such as `0.4.0-beta.1` become pre-releases and never move `latest`. If a job fails, fix the cause and use **Re-run failed jobs** on that run; a second **Run workflow** for a version that is already out is refused. Do not create releases on the Releases page: the workflow does it.
 
 By contributing you agree that your contribution is licensed under the MIT license, and you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

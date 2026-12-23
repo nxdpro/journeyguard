@@ -27,7 +27,7 @@ inputs:
     required: false
     default: 'false'
   image:
-    description: 'Advanced: the full Docker image to run instead of the published one, e.g. ghcr.io/nxdpro/journeyguard:0.2.0 or an image built earlier in the same job.'
+    description: 'Advanced: the full Docker image to run instead of the published one, e.g. ghcr.io/nxdpro/journeyguard:0.3.0 or an image built earlier in the same job.'
     required: false
     default: ''
 
@@ -52,7 +52,7 @@ runs:
         JG_REPORT: ${{ inputs.report }}
         JG_FAIL_ON_UNTESTED: ${{ inputs.fail-on-untested }}
         JG_IMAGE: ${{ inputs.image }}
-        # The ref this action is used at decides the default image tag: v0.2.0 runs image 0.2.0, v0.2 runs 0.2,
+        # The ref this action is used at decides the default image tag: v0.3.0 runs image 0.3.0, v0.3 runs 0.3,
         # a commit runs the image of the version in its package.json, a branch or a major tag runs "latest".
         JG_ACTION_REF: ${{ github.action_ref }}
         JG_ACTION_PATH: ${{ github.action_path }}

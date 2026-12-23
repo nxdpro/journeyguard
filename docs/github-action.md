@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: nxdpro/journeyguard@v0.2.0
+      - uses: nxdpro/journeyguard@v0.3.0
         with:
           url: https://myshop.gr
 ```
@@ -37,8 +37,8 @@ What you write after `@` also decides which version of JourneyGuard runs:
 
 | After `@` | The Docker image that runs |
 | --- | --- |
-| A full version tag, `@v0.2.0` | `ghcr.io/nxdpro/journeyguard:0.2.0`, always the same version. |
-| A two-part tag, `@v0.2` | `ghcr.io/nxdpro/journeyguard:0.2`: the newest `0.2.x` release at the time of each run. JourneyGuard's own release tags are full versions, so this matters only where such a tag exists, for example in a fork. |
+| A full version tag, `@v0.3.0` | `ghcr.io/nxdpro/journeyguard:0.3.0`, always the same version. |
+| A two-part tag, `@v0.3` | `ghcr.io/nxdpro/journeyguard:0.3`: the newest `0.3.x` release at the time of each run. JourneyGuard's own release tags are full versions, so this matters only where such a tag exists, for example in a fork. |
 | A commit, `@3f3bf2a…` (40 characters) | The image of the version written in that commit's `package.json`. Which release that is depends on the commit: see [Pinning a commit](#pinning-a-commit). |
 | A branch or a one-part tag, `@main`, `@v0`, `@v1` | `ghcr.io/nxdpro/journeyguard:latest`: the newest release at the time of each run. |
 
@@ -81,7 +81,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: nxdpro/journeyguard@v0.2.0
+      - uses: nxdpro/journeyguard@v0.3.0
         with:
           config: journeyguard.yml
         env:
@@ -141,7 +141,7 @@ The first line is the reason JourneyGuard gave (the log has the full message). T
 Later steps can use them. Give the step an `id`, and add `if: always()` to a step that must also run after a failure:
 
 ```yaml
-      - uses: nxdpro/journeyguard@v0.2.0
+      - uses: nxdpro/journeyguard@v0.3.0
         id: journeyguard
         with:
           url: https://myshop.gr
@@ -187,7 +187,7 @@ To give it a memory, save its data folder with `actions/cache` around the step:
           path: ${{ runner.temp }}/journeyguard/data
           key: journeyguard-data-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: journeyguard-data-
-      - uses: nxdpro/journeyguard@v0.2.0
+      - uses: nxdpro/journeyguard@v0.3.0
         with:
           config: journeyguard.yml
         env:

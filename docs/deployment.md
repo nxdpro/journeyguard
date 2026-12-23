@@ -29,11 +29,11 @@ monitor.example.com {
 
 With a reverse proxy in front, change the port line in `docker-compose.yml` to `"127.0.0.1:8080:8080"` so the dashboard is reachable only through the proxy.
 
-Custom headers you set for a site (for example a firewall allow-list token) are sent only to that site. If the site redirects to another domain, the browser follows without them.
+Custom headers you set for a site (for example a firewall allow-list token) are sent with requests to that site only, not to the third-party scripts, images or payment providers on its pages. There is one exception: when an address of the site redirects to another domain, the browser takes the headers along. Use a secret made only for this purpose, never a password or a key that opens anything else, and change it if the site ever redirected to a domain you do not trust. (With and without `www.` counts as the same site.)
 
 Monitor the monitor: point Uptime Kuma or any uptime checker at `/healthz` (no password needed). It answers `200 {"ok":true}` while checks are running, and `503 {"ok":false}` when JourneyGuard itself cannot check (for example the browser no longer starts). JourneyGuard also sends one "cannot run checks" alert in that case, and another when checks resume.
 
-Upgrade with `docker compose pull && docker compose up -d`: the Compose file follows the 0.2 line, which receives bug fixes. To move to a new version (0.3), read its release notes, then change the `image:` line in `docker-compose.yml`. If your file still says `0.1`, change it to `0.2`; `journeyguard.yml` needs no changes.
+Upgrade with `docker compose pull && docker compose up -d`: the Compose file follows the 0.3 line, which receives bug fixes. To move to a new version (0.4), read its release notes, then change the `image:` line in `docker-compose.yml`. If your file still says `0.1` or `0.2`, read "Before you upgrade" in the [changelog](../CHANGELOG.md), change the line to `0.3`, and run `docker compose run --rm journeyguard validate` before you restart.
 
 ## One-off checks and reports
 
@@ -96,7 +96,13 @@ journalctl -u journeyguard -f
 
 The dashboard listens on 127.0.0.1:8080 by default; expose it through a reverse proxy (see above) or set `dashboard.host: 0.0.0.0` together with a strong password.
 
-To upgrade to the latest release (read the [changelog](../CHANGELOG.md) first): `sudo -u journeyguard -H sh -c 'cd /opt/journeyguard/app && git fetch -q --tags origin && git checkout -q "$(git describe --tags --abbrev=0 origin/main)" && npm ci && npm run build'`, run the `playwright install` line again (a new Playwright version needs its matching Chromium), then `sudo systemctl restart journeyguard`.
+To upgrade to the latest release (read the [changelog](../CHANGELOG.md) first): `sudo -u journeyguard -H sh -c 'cd /opt/journeyguard/app && git fetch -q --tags origin && git checkout -q "$(git describe --tags --abbrev=0 origin/main)" && npm ci && npm run build'`, run the `playwright install` line again (a new Playwright version needs its matching Chromium), then look at what the new version makes of your file and your sites, and restart. No alert is sent by this; a contact form that submits sends its test message:
+
+```bash
+sudo -u journeyguard -H sh -c 'cd /opt/journeyguard && node app/dist/src/bin.js validate --config journeyguard.yml'
+sudo -u journeyguard -H sh -c 'cd /opt/journeyguard && PLAYWRIGHT_BROWSERS_PATH=/opt/journeyguard/browsers node app/dist/src/bin.js run --no-alerts --config journeyguard.yml'
+sudo systemctl restart journeyguard
+```
 
 ## Cron instead of a long-running process
 
@@ -159,7 +165,7 @@ journeyguard resume
 
 - **Every pause ends by itself**, so a script that dies half way cannot leave the shop unwatched. Give it a little more time than the deployment needs. A new `pause` takes the place of the one before it.
 - **After every pause, each journey of the paused sites is checked once**, whatever its interval, also when the pause ended by itself: by `start` within seconds, with cron at the next call of `run --due`. If the deployment broke the checkout, that is when you hear about it. A contact form that submits sends one test message after each such pause, and a `prestashop` journey with `createGuest: true` leaves one test guest. If that check cannot run (the browser does not start), it is tried again: with cron at the next call, with `start` after ten minutes and then after growing pauses.
-- `--site` takes the name of the site as it is in the file (capital letters and accents make no difference), or its id, the name of its folder under `runs/` in the data folder.
+- `--site` takes the name of the site as it is in the file (capital letters, accents, spacing and punctuation make no difference), or its id, the name of its folder under `runs/` in the data folder.
 - To test the shop while it is still paused, run `journeyguard run --site "My Shop"`: it checks, answers with its exit code, and sends no alert.
 - Work that comes back every week belongs in the configuration file, as a [maintenance window](configuration.md#maintenance). `resume` does not end such a window. After a window, only what became due during it is checked.
 - `/healthz` keeps answering 200 while every site is paused. The exception is a monitor that could not run its last three checks: it answers 503 before the pause and during it, until a check works again.

@@ -16,7 +16,7 @@ body:
     id: platform
     attributes:
       label: Platform and preset
-      placeholder: e.g. WooCommerce 9.x with block checkout, preset woocommerce
+      placeholder: e.g. WooCommerce 11.x with block checkout, preset woocommerce; or PrestaShop 9 with the theme Classic, preset prestashop
   - type: textarea
     id: details
     attributes:
@@ -33,4 +33,4 @@ body:
     id: version
     attributes:
       label: Version and how you run it
-      placeholder: e.g. 0.2.0, Docker on Ubuntu 24.04
+      placeholder: e.g. 0.3.0, Docker on Ubuntu 24.04

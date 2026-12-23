@@ -34,7 +34,7 @@ docker run --rm ghcr.io/nxdpro/journeyguard \
   check https://your-shop.com
 ```
 
-No account and no config file. JourneyGuard detects the platform and walks the journeys that fit: homepage and SSL on any site; product → cart → checkout → payment methods on WooCommerce and Shopify; and the contact form, if the contact page has one. Nothing is bought and no message is sent: the form is filled in but not submitted. Results are in Greek for `.gr` and `.cy` sites; choose with `--lang en|el|es`.
+No account and no config file. JourneyGuard detects the platform and walks the journeys that fit: homepage and SSL on any site; product → cart → checkout → payment methods on WooCommerce and Shopify; product → cart → checkout form on PrestaShop and OpenCart; and the contact form, if the contact page has one. Nothing is bought and no message is sent: the form is filled in but not submitted. Results are in Greek for `.gr` and `.cy` sites; choose with `--lang en|el|es`.
 
 <details>
 <summary>Save an HTML report with screenshots</summary>
@@ -50,8 +50,14 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/out" \
 
 Only check sites you own or are allowed to test.
 
+**Rather have us do it?** Send your shop's address to [info@nxdpro.com](mailto:info@nxdpro.com?subject=Free%20e-shop%20check) and we check it for free, or set up JourneyGuard and watch it for you.
+
 > [!NOTE]
-> **Early release (v0.2.0).** More than 200 automated tests, including 15 simulated breakages and false-alarm traps on the bundled demo shop, runs against a real WooCommerce 11.3 test shop (block and classic checkout, Greek, cookie banners, page cache), and checks on our own production sites. False alarms are the bugs we care about most: please [report them](https://github.com/nxdpro/journeyguard/issues/new/choose).
+> **Early release (v0.3.0).** More than 900 automated tests, with dozens of simulated breakages and of healthy situations that only look broken, and checks on our own production sites.
+>
+> It was also run against real shops that we set up and broke on purpose: WooCommerce 11.3 and 11.4 (free themes, block and classic checkout), PrestaShop 9.2, OpenCart 4.1 and 3.0 (default themes), in English and Greek. No real payment provider was used there, only imitations, cash on delivery and bank transfer.
+>
+> False alarms are the bugs we care about most: please [report them](https://github.com/nxdpro/journeyguard/issues/new/choose).
 
 ## Why uptime is not enough
 
@@ -69,9 +75,9 @@ Most outages that cost small businesses money are not "the server is down".
 | Screenshot and likely cause at the moment of failure | – | ✅ |
 | Checks checkout without placing a real order | – | ✅ |
 
-<sub>¹ When you name the methods that must stay on offer with `expectPayments`. ² When you give JourneyGuard a mailbox to look in ([`inbox`](docs/presets.md#checking-that-the-message-really-arrives-inbox), beta).</sub>
+<sub>¹ On WooCommerce without any setting: you get a notice when a method disappears, or a failure alert if you name it in `expectPayments`. [PrestaShop](docs/presets.md#prestashop-beta) and [OpenCart](docs/presets.md#opencart-beta) need two options: the one that lets the check go past the form, and `expectPayments` with the name of the method. Not on Shopify. ² When you give JourneyGuard a mailbox to look in ([`inbox`](docs/presets.md#checking-that-the-message-really-arrives-inbox), beta).</sub>
 
-In rows two to seven, an uptime monitor that watches the homepage still sees `200 OK`. JourneyGuard opens a real browser and goes through the journey step by step. Unlike Checkly, Datadog Synthetics or your own Playwright tests, there is no test code to write or maintain: presets find a buyable product through the WooCommerce Store API or Shopify's `products.json`, so little breaks when the theme changes. It complements an uptime monitor such as [Uptime Kuma](https://github.com/louislam/uptime-kuma): point the uptime monitor at JourneyGuard's `/healthz` to watch JourneyGuard too.
+In rows two to seven, an uptime monitor that watches the homepage still sees `200 OK`. JourneyGuard opens a real browser and goes through the journey step by step. Unlike Checkly, Datadog Synthetics or your own Playwright tests, there is no test code to write or maintain: presets find a buyable product through the shop's own data, such as the WooCommerce Store API or Shopify's `products.json`, so little breaks when the theme changes. It complements an uptime monitor such as [Uptime Kuma](https://github.com/louislam/uptime-kuma): point the uptime monitor at JourneyGuard's `/healthz` to watch JourneyGuard too.
 
 ## See it in action
 
@@ -79,7 +85,7 @@ In rows two to seven, an uptime monitor that watches the homepage still sees `20
 docker run --rm -p 8080:8080 ghcr.io/nxdpro/journeyguard demo --host 0.0.0.0
 ```
 
-It starts a small demo shop, Aegean Coffee Co., checks it while it is healthy, breaks its checkout, and serves the dashboard on http://localhost:8080: steps, history and evidence for each journey, with a **Run now** button. Add `--break` with `add-to-cart`, `payment`, `cart-session`, `contact`, `down` or `flaky-checkout` to try other failures. The eight false-alarm traps (`firewall`, `cookie-banner`, `login-required`, `free-order`, `redirect-to-cart`, `contact-spam`, `contact-invalid`, `contact-robot`) show that those cases raise no alarm. The image is about 900 MB.
+It starts a small demo shop, Aegean Coffee Co., checks it while it is healthy, breaks its checkout, and serves the dashboard on http://localhost:8080: steps, history and evidence for each journey, with a **Run now** button. Add `--break` with `add-to-cart`, `payment`, `cart-session`, `contact`, `down` or `flaky-checkout` to try other failures. Modes such as `firewall`, `cookie-banner`, `login-required`, `free-order` and `contact-spam` look like a fault but are none, and raise no alarm; `journeyguard --help` lists every mode. The image is about 900 MB.
 
 <p align="center">
   <picture>
@@ -128,10 +134,12 @@ curl -O https://raw.githubusercontent.com/nxdpro/journeyguard/main/docker-compos
 docker compose up -d
 ```
 
+It now checks every 15 minutes, and sends the contact form once a day; `interval` changes that.
+
 **3. Open the dashboard** at `http://your-server:8080`: any username, plus the password the setup printed (it is also in `.env`). Useful one-off commands:
 
 ```bash
-# Send a test message to every alert channel
+# Send a test message to your alert channels
 docker compose run --rm journeyguard test-alerts
 
 # Run every check once (also sends the contact-form test message)
@@ -170,14 +178,15 @@ Then `journeyguard init`, `journeyguard run` and `journeyguard start`.
 | <code>check&nbsp;&lt;url&gt;</code> | Checks any site once, no setup |
 | <code>detect&nbsp;&lt;url&gt;</code> | Shows what JourneyGuard detects on a site |
 | `validate` | Checks the configuration file |
-| `test-alerts` | Sends a test message to every alert channel |
+| `pause`, `resume` | Stops the automatic checks for a while, for example during a deployment (`--for 30m`), and starts them again |
+| `test-alerts` | Sends a test message to the global alert channels; with `--site` or `--all` also to those of your sites |
 | `demo` | Starts the built-in demo shop |
 
 `journeyguard --help` lists every option.
 
 </details>
 
-Reverse proxy, systemd, cron, backups and troubleshooting: [docs/deployment.md](docs/deployment.md). To [run the same journeys in CI after every deploy](docs/deployment.md#ci-smoke-test-every-deploy), set `submit: false` on contact forms there, or every deploy sends a real message.
+Reverse proxy, systemd, cron, backups and troubleshooting: [docs/deployment.md](docs/deployment.md). To [run the same journeys in CI after every deploy](docs/deployment.md#ci-smoke-test-every-deploy), set `submit: false` on contact forms there, or every deploy sends a real message. To keep the checks quiet while you deploy, use [`journeyguard pause`](docs/deployment.md#pausing-the-checks-during-a-deployment): afterwards every journey is checked once, and a contact form sends one test message then.
 
 ## No server? Let GitHub run it
 
@@ -193,12 +202,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: nxdpro/journeyguard@v0.2.0
+      - uses: nxdpro/journeyguard@v0.3.0
         with:
           url: https://your-shop.com
 ```
 
-When a journey breaks or the site does not answer, the run fails and GitHub notifies you. The HTML report is attached to the run, unless the site did not answer at all. If a firewall or a CAPTCHA stops the check, the result is *not tested* and the run stays green, with a warning. It suits one or a few sites checked a few times a day; for checks every few minutes, a dashboard, and an alert only when something changes, use a server. In a public repository other people can see the results and the report, so prefer a private one. Every option and what to expect: [docs/github-action.md](docs/github-action.md).
+When a journey breaks or the site does not answer, the run fails and GitHub notifies you. The HTML report is attached to the run, unless the site did not answer at all. If a firewall or a CAPTCHA stops the check, the result is *not tested* and the run stays green, with a warning. It suits one or a few sites checked a few times a day. Each run starts from nothing, so it does not notice that one of several payment methods has disappeared, and it tells you again on every run while something is broken. For that, for checks every few minutes and for the dashboard, use a server. In a public repository other people can see the results and the report, so prefer a private one. Every option and what to expect: [docs/github-action.md](docs/github-action.md).
 
 ## What it checks
 
@@ -207,18 +216,20 @@ When a journey breaks or the site does not answer, the run fails and GitHub noti
 | `website` | Homepage loads without an error page, scripts and styles load, the pages you list in `pages` open, SSL certificate is not about to expire |
 | `woocommerce` | In-stock product → add to cart → cart keeps it → checkout opens → payment methods are offered, optionally the ones you name (order **not** placed). A shop that requires login before checkout is checked up to the login |
 | `shopify`&nbsp;(beta) | Store is public → product → add to cart → checkout opens → payment section loads (order **not** placed) |
+| `prestashop`&nbsp;(beta) | Product → add to cart → cart → checkout form opens (order **not** placed). Delivery and payment methods only with `createGuest: true`, which leaves a test guest in the shop on every run (once a day by default) |
+| `opencart`&nbsp;(beta) | The same, for OpenCart 3.0 and 4. Delivery and payment methods only with `fillCheckout: true`, which types a test guest into the checkout |
 | `contact-form` | Fills in the form like a visitor, sends it once a day and waits for the site's confirmation. Contact Form 7, WPForms, Gravity Forms, Elementor Forms, Fluent Forms, Ninja Forms, Divi and generic forms. With an `inbox` (beta) it also checks that the message arrives. `submit: false` checks it without sending |
 
 Presets find products, cart, checkout and form fields on their own, so most sites need no selectors. They close cookie banners like a visitor, always choosing "necessary only", and report CAPTCHAs, recognised firewalls and anti-spam answers as *not tested* with a hint, never as outages.
 
-On WooCommerce they recognise Greek and Cypriot payment providers (Viva, JCC, Everypay, Cardlink, Nexi / Alpha Bank, Piraeus Bank, Eurobank / Worldline, IRIS) as well as Stripe, PayPal, Revolut and Klarna. Name the ones that must stay on offer with `expectPayments`. Anything else, such as log-in, bookings or a newsletter, is a few lines of YAML with no code.
+On WooCommerce they recognise Greek and Cypriot payment providers (Viva, JCC, Everypay, Cardlink, Nexi / Alpha Bank, Piraeus Bank, Eurobank / Worldline, IRIS) as well as Stripe, PayPal, Revolut and Klarna. After a few checks JourneyGuard knows what your checkout offers, and tells you when one of the methods disappears; name the ones you cannot do without in `expectPayments`. Anything else, such as log-in, bookings or a newsletter, is a few lines of YAML with no code.
 
 <details>
 <summary>Example <code>journeyguard.yml</code></summary>
 
 ```yaml
 settings:
-  language: en          # en | el | es: dashboard, reports and alerts
+  language: en          # en | el | es; an alert channel can have its own
 
 alerts:
   - type: telegram
@@ -232,7 +243,7 @@ sites:
       - preset: website
       - preset: woocommerce
         options:
-          expectPayments: [Viva, Cash on delivery]   # alert if either one disappears
+          expectPayments: [Viva, Cash on delivery]   # failure alert if either one is missing
       - preset: contact-form
         options: { path: /contact/ }
       - name: Newsletter sign-up          # your own journey, no code needed
@@ -251,7 +262,8 @@ Every option: [docs/presets.md](docs/presets.md). Settings, steps and selectors:
 
 ## When something breaks
 
-- **An alert** on Telegram, Discord, Slack, email or any webhook, only when a journey breaks and when it recovers (with the downtime), and once if a WooCommerce checkout that guests could use starts asking for a login. Telegram, Discord and email include the screenshot. An alert no channel accepted is sent again on the next run.
+- **An alert** on Telegram, Discord, Slack, email or any webhook when a journey breaks and when it recovers (with the downtime), to the people you choose for each site. While it stays broken you get a reminder once a day, and after the first week once a week; [quiet hours](docs/alerts.md#quiet-hours) can hold messages until the morning. Telegram, Discord and email include the screenshot. An alert no channel accepted is sent again on the next run.
+- **A notice** when a payment method disappears from a WooCommerce checkout, or when a checkout that guests could use starts asking for a login.
 - **The exact step** that failed, the steps never reached, and **evidence**: screenshot, page URL and HTTP status, browser console errors, failed network requests.
 - **A likely cause** in plain English, Greek or Spanish, e.g. *"Customers lose their cart at checkout: cart and checkout pages are probably being cached."*
 - **A self-contained HTML report** for a client (`--report report.html`), with your brand.
@@ -268,8 +280,8 @@ Channels, timing and the webhook payload: [docs/alerts.md](docs/alerts.md). On a
 
 ## Safe by design
 
-- **Safe mode is on by default.** JourneyGuard refuses buttons such as *Place order*, *Pay now* or *Ολοκλήρωση παραγγελίας*, in any case and with or without accents. A guard inside the page also stops Enter in checkout fields and scripts that submit the order form, and order and payment requests are blocked on the network (WooCommerce, Shopify, OpenCart, PrestaShop, Magento, Stripe, PayPal). Shop presets stop once the payment step has loaded.
-- **It identifies itself.** Every request carries `JourneyGuard/<version>` in its user agent, and requests to your site carry `X-JourneyGuard: 1`, so you can spot it in logs and leave it out of analytics. To let it through a firewall, allow-list the server's IP address or a secret header of your own ([how](docs/firewalls.md)). Extra headers are never sent to third parties.
+- **Safe mode is on by default.** JourneyGuard refuses buttons such as *Place order*, *Pay now* or *Ολοκλήρωση παραγγελίας*, in any case and with or without accents. A guard inside the page also stops Enter in checkout fields and scripts that submit the order form, and order and payment requests are blocked on the network (WooCommerce, Shopify, OpenCart, PrestaShop, Magento, Stripe, PayPal). Shop presets stop once the payment step has loaded; on PrestaShop and OpenCart they stop at the checkout form, unless you let them go on.
+- **It identifies itself.** Every request carries `JourneyGuard/<version>` in its user agent, and requests to your site carry `X-JourneyGuard: 1`, so you can spot it in logs and leave it out of analytics. To let it through a firewall, allow-list the server's IP address or a secret header of your own ([how](docs/firewalls.md)). Extra headers are never sent to the third-party scripts, images or payment providers on its pages; only a redirect of your site to another domain [takes them along](docs/firewalls.md).
 - **It does not bypass CAPTCHAs or bot protection.** A challenged page is reported as *not tested*, not attacked.
 
 > [!IMPORTANT]
@@ -278,18 +290,22 @@ Channels, timing and the webhook payload: [docs/alerts.md](docs/alerts.md). On a
 ## Known limitations
 
 - **Email delivery is checked only when you give JourneyGuard a mailbox** ([`inbox`](docs/presets.md#checking-that-the-message-really-arrives-inbox), beta). Without one, the contact-form check confirms that the site says "sent". It was tested with Dovecot and GreenMail mail servers, not yet with Gmail; Microsoft 365 and Outlook.com mailboxes cannot be used.
-- **The presets never log in to your shop.** A WooCommerce shop that requires login before checkout is checked up to the login; its checkout and payment methods are *not tested*.
+- **The presets never log in to your shop.** One that requires login before checkout is checked up to the login; its checkout and payment methods are *not tested*.
 - **CAPTCHAs and recognised bot challenges** (Cloudflare, Sucuri, Wordfence, Imunify360, rate limiting) are *not tested* until you allow-list the monitor. A plain "403 Forbidden" from a firewall it does not recognise counts as a failure, because real visitors may be refused too.
-- **Payment methods are checked as offered, not paid with.** Without `expectPayments` the check only fails when no method is offered at all.
+- **Payment methods are checked as offered, not paid with.** Without `expectPayments` the check only fails when no method is offered at all; on WooCommerce a method that disappears still sends a notice.
+- **A WooCommerce shop that stops offering delivery raises a failure alert only if you name an address you deliver to** ([`deliverTo`](docs/presets.md#delivery)); without it the check is *not tested* or carries a note. In a checkout of several steps, the later steps are read from the page, not opened.
+- **PrestaShop and OpenCart show payment methods only to a customer with a name and an address**, so by default they are *not tested* there ([PrestaShop](docs/presets.md#why-the-payment-stage-is-not-tested), [OpenCart](docs/presets.md#why-the-payment-stage-is-not-tested-1)). Both presets are beta: one-page checkout modules have not been tested, nor has PrestaShop before version 9.
+- **Our test shops use free themes**, on WooCommerce too. Bought themes have not been tested there.
 - **Shopify's checkout changes often**, so the `shopify` preset is beta.
 
 ## For agencies
 
-- Every client site in one dashboard, each with its own journeys and schedule ([examples/agency.yml](examples/agency.yml)).
+- **Each client gets the alerts of their own site only, in their own language** (English, Greek or Spanish), and you get all of them ([how](docs/alerts.md#who-receives-what)).
+- Every client site in one dashboard, each with its own journeys and schedule ([examples/agency.yml](examples/agency.yml)). The dashboard is for you: it has one password and shows all sites.
+- [Quiet hours](docs/alerts.md#quiet-hours), if you set them, hold all messages until the morning, or all but new failures. A daily [reminder](docs/alerts.md#reminders-while-something-stays-broken), so that an open problem is not forgotten.
+- [Maintenance windows](docs/configuration.md#maintenance) for planned work, and `journeyguard pause` around a deployment, so that your own work alarms no client.
 - A white-label HTML report and dashboard: `report.brandName`, `report.brandUrl` and `report.poweredBy: false` under `settings`.
-- Alerts and reports in English, Greek or Spanish (one language per installation).
 - A free health check for a prospect with `check --report`, with their permission ([how](docs/deployment.md#one-off-checks-and-reports)).
-- Today every alert goes to every channel; alerts per client are planned for v0.3.
 
 Want to offer monitoring under your own brand without running servers? Ask about our [Resellers & Partners programme](mailto:info@nxdpro.com?subject=JourneyGuard%20for%20agencies).
 
@@ -297,11 +313,11 @@ Want to offer monitoring under your own brand without running servers? Ask about
 
 | Guide | What is inside |
 |---|---|
-| [Presets](docs/presets.md) | Every stage and option of `website`, `woocommerce`, `shopify` and `contact-form` |
-| [Configuration](docs/configuration.md) | Settings, sites, custom journeys, steps, selectors, exit codes |
-| [Alerts](docs/alerts.md) | Telegram, Discord, Slack, email, the webhook payload, when alerts fire |
+| [Presets](docs/presets.md) | Every stage and option of `website`, `woocommerce`, `prestashop`, `opencart`, `shopify` and `contact-form` |
+| [Configuration](docs/configuration.md) | Settings, sites, maintenance windows, custom journeys, steps, selectors, exit codes |
+| [Alerts](docs/alerts.md) | Who receives what and when, languages, reminders, quiet hours, every channel, the webhook payload |
 | [GitHub Action](docs/github-action.md) | Checks on a schedule without a server: a workflow to copy, every input, what to expect |
-| [Deployment](docs/deployment.md) | Docker Compose, HTTPS, systemd, cron, CI, backups, troubleshooting |
+| [Deployment](docs/deployment.md) | Docker Compose, HTTPS, systemd, cron, CI, pausing during a deployment, backups, troubleshooting |
 | [Firewalls](docs/firewalls.md) | Allow-listing for Cloudflare, Wordfence, Sucuri and Imunify360 |
 | [Safety](docs/safety.md) | Safe mode, side effects, analytics, your data |
 | [Changelog](CHANGELOG.md) · [Examples](examples) | What changed in each release, and ready-made configurations |
@@ -312,7 +328,7 @@ Want to offer monitoring under your own brand without running servers? Ask about
 <summary><b>Will it place orders or send messages?</b></summary>
 <br>
 
-No orders or payments: the presets stop once the payment step has loaded, and safe mode blocks order buttons and order requests in your own journeys too. A monitored contact form sends one real test message a day; `check` and `submit: false` never send.
+No orders or payments: the presets stop once the payment step has loaded, and safe mode blocks order buttons and order requests in your own journeys too. A monitored contact form sends one real test message a day, and one more after each `journeyguard pause` or when quiet hours held back a message about it; `check` (unless you add `--send-test-message`) and `submit: false` never send. On PrestaShop and OpenCart no customer details are typed unless you switch that on.
 
 </details>
 
@@ -352,13 +368,13 @@ For a one-off check, any computer with Docker. For monitoring, one always-on con
 <summary><b>Which platforms are supported?</b></summary>
 <br>
 
-WooCommerce, Shopify (beta) and any website or contact form. PrestaShop and OpenCart presets are planned for v0.3 (Magento is under discussion). Until then, describe the journey in YAML.
+WooCommerce, PrestaShop (beta, 1.7 and newer), OpenCart (beta, 3.0 and 4), Shopify (beta) and any website or contact form. There is no Magento preset yet (under discussion); you can describe the journey in YAML.
 
 </details>
 
 ## Roadmap
 
-- **v0.3, More shops, alerts per client:** PrestaShop and OpenCart presets, alerts per site, a warning when a payment method disappears, reminders for long outages, quiet hours, maintenance windows.
+- **v0.3, More shops, alerts per client:** released, see the [changelog](CHANGELOG.md).
 - **v0.4, Explain more:** optional AI diagnosis with your own key, visual change detection, performance budgets, a journey recorder.
 - **v0.5, Teams and agencies:** multi-user dashboard, public status page, agency workspaces.
 
@@ -366,7 +382,7 @@ Full list and voting: [ROADMAP.md](ROADMAP.md). Platform requests are welcome.
 
 ## Contributing
 
-Bug and false-alarm reports, presets for new platforms (PrestaShop, OpenCart, Magento), diagnosis rules, translations and docs are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); `npm test` builds the project and runs every test, the end-to-end ones against the bundled demo shop. The `shopify` preset has no end-to-end test yet, and help is welcome.
+Bug and false-alarm reports, presets for new platforms (Magento, Wix, Squarespace), diagnosis rules, translations and docs are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); `npm test` builds the project and runs every test, the end-to-end ones against the bundled demo shop and small imitations of PrestaShop and OpenCart. To try a change on a real shop, [`lab/`](lab) builds WooCommerce, PrestaShop and OpenCart on your own machine. The `shopify` preset has no end-to-end test yet, and help is welcome.
 
 ## Professional help
 
