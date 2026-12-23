@@ -133,7 +133,7 @@ type Fetch = typeof fetch;
 
 /** The name a person sees for a preset (e.g. «Φόρμα επικοινωνίας»), not its id. */
 function journeyLabel(lang: Language, preset: string): string {
-  const key = ({ website: 'websiteJourney', woocommerce: 'wooJourney', shopify: 'shopifyJourney', 'contact-form': 'contactJourney' } as const)[preset as 'website'];
+  const key = ({ website: 'websiteJourney', woocommerce: 'wooJourney', shopify: 'shopifyJourney', prestashop: 'prestashopJourney', opencart: 'opencartJourney', 'contact-form': 'contactJourney' } as const)[preset as 'website'];
   return key ? label(lang, key) : preset;
 }
 

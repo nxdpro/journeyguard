@@ -102,10 +102,10 @@ What happens around a window, or a pause:
 
 - Nothing is sent when it begins or ends. The dashboard shows it, and `start` writes a line to its log.
 - After a **window**, only what became due during it is checked, as soon as it ends; the rest is checked at its normal time. A contact form that is tested once a week stays a weekly test, also with a window every night.
-- After a **pause** made with `journeyguard pause`, every journey of the site is checked once right away, whatever its interval, when you `resume` or when the time runs out: somebody has just deployed and wants to know. Then it goes on with its normal interval. A contact form that submits therefore sends one test message after each such pause.
+- After a **pause** made with `journeyguard pause`, every journey of the site is checked once right away, whatever its interval, when you `resume` or when the time runs out: somebody has just deployed and wants to know. Then it goes on with its normal interval. A contact form that submits therefore sends one test message after each such pause, and a `prestashop` journey with `createGuest: true` leaves one test guest.
 - If the work left the shop broken, the first check afterwards sends the alert.
 - A site that was already broken before it gets no second alert. If the work repaired it, you get "working again" from the first check after it.
-- A check that was running when it began does not count, and is repeated afterwards. For a contact form, that can mean a second test message.
+- A check that was running when it began does not count, and is repeated afterwards. For a contact form, that can mean a second test message; for a `prestashop` journey with `createGuest: true`, a second test guest.
 - A check you start by hand (`journeyguard run`, or **Run now** on the dashboard) still runs, because "does the checkout work now?" deserves a real answer. Its result is saved and nothing is sent. It does not replace the check after a pause. After a window, the journey is checked again if there was something to tell, and that check tells it, also when a later check by hand was stopped (by a firewall, for example) and could not see it.
 
 ## Journeys

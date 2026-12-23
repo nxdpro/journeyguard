@@ -57,7 +57,7 @@ What you are told in those cases:
 
 ### When a payment method disappears
 
-Most shops keep cash on delivery or a bank transfer on offer, so a card gateway can go missing while the checkout still works. JourneyGuard remembers which methods the checkout offers and tells you when one is no longer there, without any setting:
+Most shops keep cash on delivery or a bank transfer on offer, so a card gateway can go missing while the checkout still works. JourneyGuard remembers which methods the checkout offers and tells you when one is no longer there, without any setting. This memory is part of the `woocommerce` preset only; the other shop presets have none.
 
 - A method is **known** after 3 checks that found it, and **missing** when 2 checks in a row did not find it.
 - You then get **one notice**: when the method was last offered and in how many checks, what is offered now, and which of those methods are new since then (a method that was renamed shows up here). You removed it yourself: nothing to do. You did not: look at the settings of the payment provider.
@@ -92,6 +92,135 @@ Shopify changes its checkout often, so this preset is marked beta: please report
 Options: `productHandle`, `payment`.
 
 A payment method that disappears is not noticed here: the payment step of Shopify's checkout cannot be read reliably enough to compare one check with the next.
+
+## `prestashop` (beta)
+
+For PrestaShop 1.7 and newer. It was built and verified against real PrestaShop **9.2.1** shops (see [Verified against](#verified-against)); versions 1.7 and 8 and themes of other makers are expected to work and have not been tested yet, so this preset is marked beta: please report false alarms.
+
+| Stage | Checks |
+|---|---|
+| Website | Homepage loads without an error page. A shop in maintenance mode is named as such |
+| Products | Picks a product a guest can buy now from the shop's own product list (or `productUrl`), and looks at the add-to-cart button of its page. It prefers a product that is delivered to a download, also one with sizes or colours whose button the list does not show. When the preselected size or colour is sold out, it asks the shop for the other combinations, and it looks through the categories before it calls the shop sold out. Catalog mode and a shop where everything is sold out are failures |
+| Add to cart | Clicks add to cart and reads the shop's answer (PrestaShop refuses with HTTP 200, and some themes then show customers nothing), then opens the cart page and sees the item |
+| Checkout | Opens the checkout; the form with its email field is visible. Works with the checkout in steps and with the one-page checkout of 9.2 |
+| Payment | *Not tested* by default, see [below](#why-the-payment-stage-is-not-tested) |
+| Place order | Always *not tested*: JourneyGuard never submits orders |
+
+Options:
+
+| Option | Default | Use when |
+|---|---|---|
+| `productUrl` | auto | You want to test a specific, always-available product. Recommended for shops where most products are sold out, personalised or below the minimum order amount |
+| `categoryPath` | auto | Products should come from this category, e.g. `/3-clothes` |
+| `cartPath` | auto | The shop's own address (`/cart`, `/καλάθι`…) is read from the page; set this only if that fails |
+| `checkoutPath` | auto | The same for `/order`, `/παραγγελία`… |
+| `payment` | `true` | Set `false` to switch the payment stage off for good |
+| `createGuest` | `false` | Set `true` to check delivery and payment methods too. **Creates a guest customer in your shop on every run**, see below |
+| `guest` | test details | The details typed with `createGuest: true`, by field name, e.g. `{ email: test@my-shop.gr, postcode: "10563", city: Αθήνα }` |
+| `expectPayments` | – | With `createGuest: true`: methods that must stay on offer, e.g. `[Viva, Αντικαταβολή]`. Matched against the names customers read and the module names, ignoring case and accents |
+
+What each default run leaves in the shop: one visitor record and one abandoned cart, both without personal data. No customer, no address, no order, and no stock is reserved.
+
+### Why the payment stage is not tested
+
+PrestaShop shows the delivery and payment methods only after it has received a name, an email and an address, and it stores them as a customer. The one-page checkout even does so while the fields are being filled in, without any click. JourneyGuard creates nothing in your shop unless you ask for it, so by default it types nothing into the checkout.
+
+This means that **a payment method or a carrier that stops working is not noticed** by the default journey. Make a test purchase by hand from time to time, or switch the check on:
+
+```yaml
+journeys:
+  - preset: prestashop              # every 15 minutes, creates nothing
+  - preset: prestashop
+    name: Payment methods
+    options:
+      createGuest: true             # once a day, each run leaves one test guest
+      expectPayments: [Viva]
+```
+
+With `createGuest: true` the journey goes on through the checkout as a guest called "JourneyGuard Test", reads the payment methods and stops there. Before you switch it on, know what it does:
+
+- **Every run adds one guest customer and one address** to your shop (Customers in the back office), with an abandoned cart that belongs to them. You can delete them at any time. The journey therefore runs every **24 hours** by default and is not retried; `interval` and `retries` change that. The extra check after [quiet hours](alerts.md#quiet-hours) that held a message, and the one after every [`journeyguard pause`](deployment.md#pausing-the-checks-during-a-deployment), add a guest as well, and so does the repeat of a check that was running when a [maintenance window](configuration.md#maintenance) or a pause began.
+- **`journeyguard run` does not wait for the 24 hours.** It checks every journey each time you call it, and so do a CI job and the [GitHub Action](github-action.md): each of these runs leaves one more guest. In cron use `run --due`. In CI, use a configuration file without this journey.
+- The email address is `journeyguard-test@example.com` unless you set `guest: { email: … }`. If you send reminders for abandoned carts, they will go to that address.
+- It accepts the boxes the shop requires (terms, privacy) and leaves newsletters and offers unticked.
+- The order button is never pressed, and safe mode blocks it as well.
+- `expectPayments` is about a product that is delivered. Shops do not offer cash on delivery for a download, so when JourneyGuard finds nothing else in stock, an expected method that is not there makes the stage *not tested* instead of failed. When you set a download as `productUrl` yourself, it is a failure.
+- When the shop asks for something JourneyGuard does not know (a tax number, a state) or refuses the test details, the stage is *not tested* and says which field to add under `guest`, e.g. `vat_number: "123456789"`. This works in the first step (name and email) as well as in the address. For something to choose or to tick, write its text or its value. A password is never typed. When an account with a password is required it is *not tested* too: JourneyGuard never creates accounts.
+- No payment method at all, no carrier for the test address, or a missing `expectPayments` method is a failure. JourneyGuard does not remember by itself which methods were offered before, as it does [for WooCommerce](#when-a-payment-method-disappears): a method that disappears is noticed only when `expectPayments` names it, or when it was the last one.
+
+### Shops where guests cannot buy
+
+- **The one-page checkout without guest orders** sends visitors to the login page. That is how the shop is set up, not a fault: the Checkout stage is *not tested* with a hint, and the messages are the ones described in [Alerts](alerts.md#shops-that-require-login-before-checkout). It counts only when PrestaShop's own login form is on screen, the shop redirected there from its checkout, **and** the server sent the page to its end. A login page that is cut off, emptied or answers with an error is a failure.
+- **The checkout in steps without guest orders** still shows its form and creates the account on the spot, so it is checked like any other.
+- **Prices for logged-in customers only** (common for wholesale): visitors have no add-to-cart button anywhere. The Products stage is *not tested* with a hint, and only the website is checked. After a day you get one reminder that says so.
+- **Catalog mode** for everybody is a failure, because nobody can buy. If your shop only shows its products on purpose, use the `website` preset instead.
+
+Also *not tested*, with a hint that says what to do: a cart below the shop's minimum order amount (JourneyGuard picks a product that is dear enough when there is one), products that must be personalised first, a shop that answers too slowly to search it for a product, a checkout module JourneyGuard does not know, and shops on PrestaShop 1.6 or older.
+
+### Verified against
+
+PrestaShop 9.2.1 with PHP 8.5: the themes Hummingbird and Classic, friendly and plain addresses, English and Greek (as the only and as the second language), checkout in steps and on one page, guest orders on and off. Every fault in [`lab/prestashop/break.sh`](../lab/prestashop/break.sh) was injected into that shop, caught and repaired; the two about payment and delivery methods are caught only with `createGuest: true`. The lab is in the repository, so you can repeat it.
+
+## `opencart` (beta)
+
+For OpenCart 3.0 and 4. The version is found by itself, there is nothing to set. It was built and verified against real OpenCart **4.1.0.4** and **3.0.5.1** shops with their default themes (see [Verified against](#verified-against-1)). Many OpenCart shops use a bought theme or a one-page checkout, and those have not been tested yet, so this preset is marked beta: please report false alarms.
+
+| Stage | Checks |
+|---|---|
+| Website | Homepage loads without an error page. Maintenance mode is named as such, and so is OpenCart 4's "Internal Server Error" page, which answers as if all were well |
+| Products | Finds a product a guest can order now (or takes `productUrl`) and looks at its add-to-cart button. OpenCart lets visitors put sold-out products into the cart and only marks them there, so the product is tried in the cart first and taken out again. A shop where everything is sold out, or where no product has a button, is a failure |
+| Add to cart | Makes the required choices (size, colour, date), clicks add to cart and reads the shop's answer, then opens the cart page and sees the item |
+| Checkout | Opens the checkout. In OpenCart 3 it chooses "Guest Checkout" and waits for the form, in OpenCart 4 the form with its email field is there at once |
+| Payment | *Not tested* by default, see [below](#why-the-payment-stage-is-not-tested-1) |
+| Place order | Always *not tested*: JourneyGuard never submits orders |
+
+Options:
+
+| Option | Default | Use when |
+|---|---|---|
+| `productUrl` | auto | You want to test a specific, always-available product. Recommended for shops where most products are sold out or need a file from the customer |
+| `cartPath` | auto | Your cart has another address than OpenCart's own (`index.php?route=checkout/cart`) and that one does not work |
+| `checkoutPath` | auto | The same for the checkout (`index.php?route=checkout/checkout`) |
+| `payment` | `true` | Set `false` to switch the payment stage off for good |
+| `fillCheckout` | `false` | Set `true` to check delivery and payment methods too. **Types a test guest into your checkout on every run**, see below |
+| `guest` | test details | The details typed with `fillCheckout: true`, by field name, e.g. `{ email: test@my-shop.gr, postcode: "10563", city: Αθήνα, country_id: Greece }` |
+| `expectPayments` | – | With `fillCheckout: true`: methods that must stay on offer, e.g. `[Viva, Αντικαταβολή]`. Matched against the names customers read and OpenCart's own codes (`cod`, `bank_transfer`), ignoring case and accents |
+
+What each default run leaves in the shop: a visitor's session and an abandoned cart with one line, both without personal data. OpenCart deletes such carts by itself: 3.0 after an hour, 4 when its sessions expire (*Session Lifetime* in its settings, a day in a new shop, so up to about a hundred of these carts at the default interval). It also counts views: every product page JourneyGuard reads adds one view to that product. In the 3.0 shop that was two views per run for the tested product and one for each other product it looked at, so at the default interval the tested product gets about two hundred views a day in the *Products Viewed* report. OpenCart 4 counts them only when *Product Report Status* is on in its settings. With `productUrl` no other product is opened. No customer, no address, no order, and the stock stays as it is.
+
+### Why the payment stage is not tested
+
+OpenCart shows the delivery and payment methods only after it has received a name, an email and an address. By default JourneyGuard types nothing into your checkout, so **a payment method or a delivery method that stops working is not noticed**. Make a test purchase by hand from time to time, or switch the check on:
+
+```yaml
+journeys:
+  - preset: opencart
+    options:
+      fillCheckout: true
+      expectPayments: [Viva]
+```
+
+With `fillCheckout: true` the journey goes on as a guest called "JourneyGuard Test", takes the first delivery method, reads the payment methods and stops there. Before you switch it on, know what it does:
+
+- **The test details are sent to your shop on every run.** OpenCart keeps them in the visitor's session until that expires: it creates no customer, no address and no order. An extension of yours may do more with them. One that sends reminders for abandoned carts, for example, will write to `journeyguard-test@example.com` unless you set `guest: { email: … }`.
+- **It never chooses a payment method.** The moment a customer does, OpenCart writes an order into the shop (status 0, "Missing Orders" in the back office), long before "Confirm Order" is pressed. The button for it is never clicked, and [safe mode](safety.md) blocks both the button and the request, also in journeys you write yourself.
+- When the shop refuses the test details, the stage is *not tested* and says why; change them under `guest`. Extra fields go by their name, e.g. `"custom_field[account][1]": "123456789"`. For something to choose or to tick, write its text or its value: `"custom_field[account][2]": Receipt`, and with commas between them when several boxes are to be ticked. Dates are written as `1990-12-31`.
+- `expectPayments` is about a product that is delivered. Shops do not offer cash on delivery for a download, so when JourneyGuard finds nothing else, an expected method that is not there makes the stage *not tested* instead of failed. When you set such a product as `productUrl` yourself, it is a failure.
+- No payment method at all, no delivery method for the test address, or a missing `expectPayments` method is a failure. JourneyGuard does not remember by itself which methods were offered before, as it does [for WooCommerce](#when-a-payment-method-disappears): a method that disappears is noticed only when `expectPayments` names it, or when it was the last one.
+
+### Shops where guests cannot buy
+
+When *Guest Checkout* is off, or prices show only after login, whoever buys must have an account. That is how the shop is set up, not a fault: the Checkout stage is *not tested* with a hint, and the messages are the ones described in [Alerts](alerts.md#shops-that-require-login-before-checkout). The same goes for one that sends guests from the checkout to its login page. It counts only when OpenCart's own form is there in full, without the choice "guest", **and** the server sent the page to its end. A checkout that is cut off, emptied or answers with an error is a failure.
+
+OpenCart also asks for an account when the cart holds a download, a product that comes with one, or (in OpenCart 4) a subscription, although guests can buy everything else. So JourneyGuard looks for a delivered product that a guest can buy, and calls it the rule of the shop only when four delivered products, or all it finds, ask for an account. When there are only downloads or only subscriptions, the Checkout stage is *not tested* and says so, without the hint and the messages about login.
+
+One case is left: with `productUrl` set to a delivered product that comes with a download, the checkout looks exactly like that of a shop where guests cannot buy, and you get the messages about login. Set `productUrl` to another product.
+
+Also *not tested*, with a message that says what to do: a site address that is not the shop's own (`shop.gr` when OpenCart is set up as `www.shop.gr`: it keeps the cart there only), a shop that answers too slowly to search it for a product, products that need a file from the customer, a theme with an add-to-cart button of its own, a one-page checkout JourneyGuard does not know, and a rule of the shop (a minimum amount, for example) that the product JourneyGuard chose does not meet.
+
+### Verified against
+
+OpenCart 4.1.0.4 and 3.0.5.1 with PHP 8.3 and the default themes: plain addresses and "SEO URLs", English and Greek (as the only and as the second language), guest checkout on and off. Every fault in [`lab/opencart/break.sh`](../lab/opencart/break.sh) was injected into both shops, caught and repaired; the two about payment and delivery methods are caught only with `fillCheckout: true`. After all of it the shops had no new order, customer or address. Not tested: other 3.0 and 4.0 releases, bought themes and one-page checkouts. The lab is in the repository, so you can repeat it.
 
 ## `contact-form`
 
@@ -203,4 +332,4 @@ The preset runs every **24 hours** by default because each run sends a real mess
 
 ## Writing a new preset
 
-Presets live in [`src/presets`](../src/presets). A preset is a function that returns named stages made of steps; steps can be regular YAML steps or `custom` functions with access to the Playwright page. Add a break mode to the demo shop and an end-to-end test for every failure you detect. PrestaShop, OpenCart and Magento presets are especially welcome.
+Presets live in [`src/presets`](../src/presets). A preset is a function that returns named stages made of steps; steps can be regular YAML steps or `custom` functions with access to the Playwright page. Add a break mode to the demo shop and an end-to-end test for every failure you detect. A Magento preset is especially welcome. [`lab/prestashop`](../lab/prestashop) and [`lab/opencart`](../lab/opencart) show how to build a real shop to test against.

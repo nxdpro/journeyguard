@@ -245,7 +245,9 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
         }
         steps.push({ name: describeStep(step), status: 'passed', durationMs: Date.now() - t0 });
       } catch (e) {
-        const err = e as Error;
+        // An order request that a step opened itself: say why it did not open.
+        const refused = blockedRequests.length > 0 && /ERR_BLOCKED_BY_CLIENT/.test((e as Error).message);
+        const err = refused ? new SafetyError(blockedRequests.splice(0)[0]!) : (e as Error);
         if (!browser.isConnected()) {
           clearTimeout(watchdog);
           throw new MonitorError('The browser crashed during the check');

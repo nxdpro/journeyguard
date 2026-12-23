@@ -82,13 +82,21 @@ describe('settings that JourneyGuard does not know', () => {
 
   test('no warning for a block that is only repeated with an anchor, for the examples, and for the YAML in the docs', async () => {
     assert.deepEqual(warnings({ file: { 'x-common': {} } }), []);
-    const unknown = (raw: unknown) => normalizeConfig(raw, new Proxy({}, { get: () => 'https://x.example/a' }) as NodeJS.ProcessEnv).warnings!.filter((w) => w.includes('no such setting'));
+    const warningsOf = (raw: unknown) => normalizeConfig(raw, new Proxy({}, { get: () => 'https://x.example/a' }) as NodeJS.ProcessEnv).warnings!;
+    const unknown = (raw: unknown) => warningsOf(raw).filter((w) => w.includes('no such setting'));
     for (const file of await readdir('examples')) assert.deepEqual(unknown(parse(await readFile(path.join('examples', file), 'utf8'))), [], file);
     const site = { name: 'A', url: 'https://a.example', journeys: [{ preset: 'website' }] };
     let blocks = 0;
+    let journeys = 0;
     for (const file of (await readdir('docs')).filter((name) => name.endsWith('.md'))) {
       for (const [, block] of (await readFile(path.join('docs', file), 'utf8')).matchAll(/^```yaml\n([\s\S]*?)^```/gm)) {
         const raw = parse(block!) as Block;
+        if (raw && !Array.isArray(raw) && !raw.sites && Array.isArray(raw.journeys)) {
+          // The journeys of a site: every option in them exists, and does something as it is written.
+          const said = warningsOf({ alerts: [{ ...channel, name: 'Shop manager' }], sites: [{ ...site, journeys: raw.journeys }] });
+          assert.deepEqual(said, [], block);
+          journeys++;
+        }
         if (!raw || Array.isArray(raw) || !(raw.sites || raw.settings || raw.alerts)) continue;
         for (const s of (raw.sites ?? []) as Block[]) if (!Array.isArray(s.journeys) || !(s.journeys as Block[])[0]?.preset) s.journeys = site.journeys;
         try {
@@ -101,6 +109,7 @@ describe('settings that JourneyGuard does not know', () => {
       }
     }
     assert.ok(blocks > 3);
+    assert.ok(journeys > 2);
   });
 
   test('quiet hours that cover the day in place of the night: a warning; a siesta or a morning is none', () => {

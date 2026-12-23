@@ -11,6 +11,8 @@ interface Rule {
   severity: Hint['severity'];
   title: Text;
   detail: Text;
+  /** Other words for the shops of one platform (info.platform), where the usual ones name WooCommerce's plugins or menus. */
+  platforms?: Record<string, { title?: Text; detail: Text }>;
   test: (run: RunResult, haystack: string) => boolean;
 }
 
@@ -94,6 +96,24 @@ const RULES: Rule[] = [
       el: 'Συνήθως οφείλεται σε ενημέρωση plugin ή θέματος, ή σε αλλαγή έκδοσης PHP. Ελέγξτε το PHP error log και τα πρόσφατα ενημερωμένα plugins.',
       es: 'Suele deberse a una actualización de un plugin o tema, o a un cambio de versión de PHP. Revisa el registro de errores de PHP y los plugins actualizados recientemente.',
     },
+    platforms: {
+      PrestaShop: {
+        title: { en: 'PHP fatal error', el: 'Κρίσιμο σφάλμα PHP', es: 'Error fatal de PHP' },
+        detail: {
+          en: 'Usually caused by a module or theme update, or a PHP version change. Check the PHP error log and the modules you updated recently.',
+          el: 'Συνήθως οφείλεται σε ενημέρωση πρόσθετου (module) ή θέματος, ή σε αλλαγή έκδοσης PHP. Ελέγξτε το PHP error log και τα πρόσθετα που ενημερώσατε πρόσφατα.',
+          es: 'Suele deberse a una actualización de un módulo o tema, o a un cambio de versión de PHP. Revisa el registro de errores de PHP y los módulos actualizados recientemente.',
+        },
+      },
+      OpenCart: {
+        title: { en: 'PHP fatal error', el: 'Κρίσιμο σφάλμα PHP', es: 'Error fatal de PHP' },
+        detail: {
+          en: 'Usually caused by an extension, modification or theme update, or a PHP version change. Look at the error log (System › Maintenance › Error Logs) and at the extensions you updated recently.',
+          el: 'Συνήθως οφείλεται σε ενημέρωση επέκτασης (extension), τροποποίησης (modification) ή θέματος, ή σε αλλαγή έκδοσης PHP. Δείτε το αρχείο σφαλμάτων (System › Maintenance › Error Logs) και τις επεκτάσεις που ενημερώσατε πρόσφατα.',
+          es: 'Suele deberse a la actualización de una extensión, modificación o tema, o a un cambio de versión de PHP. Mira el registro de errores (System › Maintenance › Error Logs) y las extensiones que actualizaste recientemente.',
+        },
+      },
+    },
   },
   {
     id: 'database',
@@ -116,16 +136,50 @@ const RULES: Rule[] = [
       el: 'Μια ενημέρωση που διακόπηκε άφησε το WordPress σε κατάσταση συντήρησης. Διαγράψτε το αρχείο .maintenance από τον κεντρικό φάκελο της ιστοσελίδας και επαναλάβετε την ενημέρωση.',
       es: 'Una actualización interrumpida dejó WordPress en modo de mantenimiento. Elimina el archivo «.maintenance» de la raíz del sitio y repite la actualización.',
     },
+    platforms: {
+      PrestaShop: {
+        title: { en: 'The shop is closed for maintenance', el: 'Το κατάστημα είναι κλειστό για συντήρηση', es: 'La tienda está cerrada por mantenimiento' },
+        detail: {
+          en: 'PrestaShop is switched to maintenance mode, so nobody can buy. If you are not working on the shop, switch it back on in the back office: Shop Parameters › General › Maintenance › "Enable store". Modules and updates sometimes leave it off.',
+          el: 'Το PrestaShop βρίσκεται σε λειτουργία συντήρησης, οπότε κανείς δεν μπορεί να αγοράσει. Αν δεν κάνετε εργασίες στο κατάστημα, ενεργοποιήστε το ξανά από το διαχειριστικό: Παράμετροι Καταστήματος › Γενικά › Συντήρηση › «Ενεργοποίηση καταστήματος». Κάποιες φορές το αφήνουν κλειστό πρόσθετα ή ενημερώσεις.',
+          es: 'PrestaShop está en modo de mantenimiento, así que nadie puede comprar. Si no estás trabajando en la tienda, vuelve a activarla en el back office: Parámetros de la tienda › Configuración › Mantenimiento › «Habilitar tienda». A veces la dejan apagada los módulos o las actualizaciones.',
+        },
+      },
+      OpenCart: {
+        title: { en: 'The shop is closed for maintenance', el: 'Το κατάστημα είναι κλειστό για συντήρηση', es: 'La tienda está cerrada por mantenimiento' },
+        detail: {
+          en: 'OpenCart is switched to maintenance mode, so nobody can buy. If you are not working on the shop, switch it off in the back office: System › Settings › Edit › Server › Maintenance Mode. While you are logged in to the back office you see the normal shop, so look at it in a private window.',
+          el: 'Το OpenCart βρίσκεται σε λειτουργία συντήρησης, οπότε κανείς δεν μπορεί να αγοράσει. Αν δεν κάνετε εργασίες στο κατάστημα, απενεργοποιήστε την από το διαχειριστικό: System › Settings › Edit › Server › Maintenance Mode. Όσο είστε συνδεδεμένοι στο διαχειριστικό βλέπετε το κατάστημα κανονικά, γι’ αυτό ελέγξτε το σε ανώνυμο παράθυρο.',
+          es: 'OpenCart está en modo de mantenimiento, así que nadie puede comprar. Si no estás trabajando en la tienda, desactívalo en el panel de administración: System › Settings › Edit › Server › Maintenance Mode. Mientras tengas la sesión del panel iniciada verás la tienda normal, así que mírala en una ventana privada.',
+        },
+      },
+    },
   },
   {
     id: 'server-error',
     severity: 'critical',
-    test: (run, h) => /HTTP 5\d\d|Server gateway error/.test(h) || (run.evidence?.httpStatus ?? 0) >= 500,
+    test: (run, h) => /HTTP 5\d\d|Server gateway error|Internal server error|with its error page/.test(h) || (run.evidence?.httpStatus ?? 0) >= 500,
     title: { en: 'Server error (5xx)', el: 'Σφάλμα server (5xx)', es: 'Error del servidor (5xx)' },
     detail: {
       en: 'The server failed while building the page. Check the server and PHP error logs around the time of this check.',
       el: 'Ο server απέτυχε να δημιουργήσει τη σελίδα. Ελέγξτε τα logs του server και της PHP για την ώρα του ελέγχου.',
       es: 'El servidor falló al generar la página. Revisa los registros de errores del servidor y de PHP alrededor de la hora de esta comprobación.',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'The server failed while building the page, so customers see an error or an empty page. It often starts with a module or theme update. Look at the PHP error log around the time of this check, and at the modules you changed last.',
+          el: 'Ο server απέτυχε να δημιουργήσει τη σελίδα, οπότε οι πελάτες βλέπουν σφάλμα ή κενή σελίδα. Συχνά ξεκινά από ενημέρωση πρόσθετου (module) ή θέματος. Δείτε το PHP error log για την ώρα του ελέγχου και τα πρόσθετα που αλλάξατε τελευταία.',
+          es: 'El servidor falló al generar la página, así que los clientes ven un error o una página vacía. A menudo empieza con la actualización de un módulo o tema. Mira el registro de errores de PHP a la hora de esta comprobación y los últimos módulos que cambiaste.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'The server failed while building the page, so customers see an error or an empty page. It often starts with an extension, modification or theme update. Look at the error log around the time of this check (System › Maintenance › Error Logs), and at what you changed last.',
+          el: 'Ο server απέτυχε να δημιουργήσει τη σελίδα, οπότε οι πελάτες βλέπουν σφάλμα ή κενή σελίδα. Συχνά ξεκινά από ενημέρωση επέκτασης (extension), τροποποίησης (modification) ή θέματος. Δείτε το αρχείο σφαλμάτων για την ώρα του ελέγχου (System › Maintenance › Error Logs) και ό,τι αλλάξατε τελευταία.',
+          es: 'El servidor falló al generar la página, así que los clientes ven un error o una página vacía. A menudo empieza con la actualización de una extensión, modificación o tema. Mira el registro de errores a la hora de esta comprobación (System › Maintenance › Error Logs) y lo último que cambiaste.',
+        },
+      },
     },
   },
   {
@@ -138,22 +192,54 @@ const RULES: Rule[] = [
       el: 'Πιθανότατα γίνεται caching στις σελίδες καλαθιού και ταμείου. Εξαιρέστε τα /cart, /checkout και /my-account από το page cache και το CDN.',
       es: 'Probablemente se están guardando en caché las páginas del carrito y de compra. Excluye /cart, /checkout y /my-account de la caché de páginas y del CDN.',
     },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'The cart and checkout pages are probably being cached. Exclude them (/cart and /order, or their translated addresses) and the customer account from the page cache module and the CDN.',
+          el: 'Πιθανότατα γίνεται caching στις σελίδες καλαθιού και ταμείου. Εξαιρέστε τις (/cart και /order ή τις μεταφρασμένες διευθύνσεις τους, π.χ. /καλάθι και /παραγγελία) και τον λογαριασμό πελάτη από το πρόσθετο page cache και το CDN.',
+          es: 'Probablemente se están guardando en caché las páginas del carrito y del proceso de compra. Exclúyelas (/cart y /order, o sus direcciones traducidas) y también la cuenta de cliente del módulo de caché de páginas y del CDN.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'The cart and checkout pages are probably being cached. Exclude every address with route=checkout/ (and /cart and /checkout, if your shop has them) and the customer account from the page cache extension and the CDN. A cookie rule that drops the cookie OCSESSID has the same effect.',
+          el: 'Πιθανότατα γίνεται caching στις σελίδες καλαθιού και ταμείου. Εξαιρέστε κάθε διεύθυνση με route=checkout/ (και τα /cart και /checkout, αν τα έχει το κατάστημά σας) και τον λογαριασμό πελάτη από την επέκταση page cache και το CDN. Το ίδιο συμβαίνει όταν κάποιος κανόνας κόβει το cookie OCSESSID.',
+          es: 'Probablemente se están guardando en caché las páginas del carrito y del proceso de compra. Excluye todas las direcciones con route=checkout/ (y /cart y /checkout, si tu tienda las tiene) y la cuenta de cliente de la extensión de caché de páginas y del CDN. Una regla que elimine la cookie OCSESSID tiene el mismo efecto.',
+        },
+      },
+    },
   },
   {
     id: 'add-to-cart',
     severity: 'critical',
-    test: has(/cart is still empty|No confirmation that the product was added/),
+    test: has(/cart is still empty|No confirmation that the product was added|refused to add the product to the cart|add-to-cart request failed|page has no add-to-cart button$/m),
     title: { en: '"Add to cart" does not work', el: 'Το κουμπί «Προσθήκη στο καλάθι» δεν λειτουργεί', es: '«Añadir al carrito» no funciona' },
     detail: {
       en: 'Often a JavaScript conflict after a plugin/theme update, a blocked AJAX request, or a stock/price problem with the product.',
       el: 'Συχνά οφείλεται σε σύγκρουση JavaScript μετά από ενημέρωση plugin/θέματος, σε μπλοκαρισμένο AJAX αίτημα ή σε πρόβλημα αποθέματος/τιμής του προϊόντος.',
       es: 'A menudo se debe a un conflicto de JavaScript después de actualizar un plugin o tema, una solicitud AJAX bloqueada o un problema de existencias o precio del producto.',
     },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'Often a module or theme update that broke a script or the cart itself, or a stock or price problem with the product. Try it in a private window: open the product and press "Add to cart".',
+          el: 'Συχνά οφείλεται σε ενημέρωση πρόσθετου (module) ή θέματος που χάλασε κάποιο script ή το ίδιο το καλάθι, ή σε πρόβλημα αποθέματος ή τιμής του προϊόντος. Δοκιμάστε το σε ανώνυμο παράθυρο: ανοίξτε το προϊόν και πατήστε «Προσθήκη στο καλάθι».',
+          es: 'A menudo se debe a una actualización de un módulo o tema que rompió un script o el propio carrito, o a un problema de existencias o precio del producto. Pruébalo en una ventana privada: abre el producto y pulsa «Añadir al carrito».',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'Often an extension, modification or theme update that broke a script or the cart itself. Try it in a private window: open the product, press "Add to Cart" and see whether the cart at the top changes. Then look at the error log (System › Maintenance › Error Logs).',
+          el: 'Συχνά οφείλεται σε ενημέρωση επέκτασης (extension), τροποποίησης (modification) ή θέματος που χάλασε κάποιο script ή το ίδιο το καλάθι. Δοκιμάστε το σε ανώνυμο παράθυρο: ανοίξτε το προϊόν, πατήστε «Προσθήκη στο καλάθι» και δείτε αν αλλάζει το καλάθι στο πάνω μέρος. Μετά δείτε το αρχείο σφαλμάτων (System › Maintenance › Error Logs).',
+          es: 'A menudo se debe a la actualización de una extensión, modificación o tema que rompió un script o el propio carrito. Pruébalo en una ventana privada: abre el producto, pulsa «Añadir al carrito» y mira si cambia el carrito de la parte superior. Después mira el registro de errores (System › Maintenance › Error Logs).',
+        },
+      },
+    },
   },
   {
     id: 'ajax',
     severity: 'warning',
-    test: (run) => failedReq(run, /admin-ajax\.php|[?&]wc-ajax=|\/wp-json\/|\/cart\/add/),
+    test: (run) => failedReq(run, /admin-ajax\.php|[?&]wc-ajax=|\/wp-json\/|\/cart[./|]add/),
     title: { en: 'Background requests are failing', el: 'Αποτυγχάνουν τα αιτήματα στο παρασκήνιο', es: 'Fallan las solicitudes en segundo plano' },
     detail: {
       en: 'Requests that power the cart and forms (AJAX/REST) returned errors. A security plugin, firewall rule or server error may be blocking them.',
@@ -171,6 +257,15 @@ const RULES: Rule[] = [
       el: 'Ο πάροχος πληρωμών είναι απενεργοποιημένος, έληξαν τα API keys ή υπάρχει περιορισμός χώρας/νομίσματος. Ελέγξτε τις ρυθμίσεις πληρωμών.',
       es: 'La pasarela de pago está desactivada, sus claves API han caducado o tiene restricciones para este país o moneda. Revisa la configuración de pagos.',
     },
+    platforms: {
+      OpenCart: {
+        detail: {
+          en: 'A guest with the test address gets no payment method. Check in the back office (Extensions › Payments) that one is enabled, and its limits: the geo zone, the minimum total and the currency. An expired API key of the payment provider does the same.',
+          el: 'Ένας επισκέπτης με τη δοκιμαστική διεύθυνση δεν βλέπει κανέναν τρόπο πληρωμής. Ελέγξτε στο διαχειριστικό (Extensions › Payments) ότι υπάρχει ένας ενεργός, και τους περιορισμούς του: γεωγραφική ζώνη (geo zone), ελάχιστο ποσό και νόμισμα. Το ίδιο συμβαίνει όταν λήξει το API key του παρόχου πληρωμών.',
+          es: 'Un invitado con la dirección de prueba no recibe ningún método de pago. Comprueba en el panel de administración (Extensions › Payments) que haya uno activo, y sus límites: la zona geográfica (geo zone), el importe mínimo y la moneda. Una clave API caducada del proveedor de pagos tiene el mismo efecto.',
+        },
+      },
+    },
   },
   {
     id: 'payment-missing',
@@ -178,9 +273,9 @@ const RULES: Rule[] = [
     test: has(/Expected payment method is missing/),
     title: { en: 'A payment method has disappeared', el: 'Χάθηκε ένας τρόπος πληρωμής', es: 'Ha desaparecido un método de pago' },
     detail: {
-      en: 'Checkout still works with the other methods, but customers who pay this way cannot. The gateway was probably switched off, its keys expired, or a plugin update broke it. Check its settings and the gateway account.',
-      el: 'Το ταμείο λειτουργεί με τους άλλους τρόπους, αλλά όσοι πληρώνουν έτσι δεν μπορούν. Πιθανότατα ο πάροχος απενεργοποιήθηκε, έληξαν τα κλειδιά του ή τον χάλασε κάποια ενημέρωση plugin. Ελέγξτε τις ρυθμίσεις του και τον λογαριασμό στον πάροχο.',
-      es: 'El proceso de compra sigue funcionando con los demás métodos, pero los clientes que pagan así no pueden hacerlo. Probablemente se desactivó la pasarela, caducaron sus claves o una actualización de plugin la rompió. Revisa su configuración y la cuenta de la pasarela.',
+      en: 'Checkout still works with the other methods, but customers who pay this way cannot. The gateway was probably switched off, its keys expired, or an update broke it. Check its settings and the gateway account.',
+      el: 'Το ταμείο λειτουργεί με τους άλλους τρόπους, αλλά όσοι πληρώνουν έτσι δεν μπορούν. Πιθανότατα ο πάροχος απενεργοποιήθηκε, έληξαν τα κλειδιά του ή τον χάλασε κάποια ενημέρωση. Ελέγξτε τις ρυθμίσεις του και τον λογαριασμό στον πάροχο.',
+      es: 'El proceso de compra sigue funcionando con los demás métodos, pero los clientes que pagan así no pueden hacerlo. Probablemente se desactivó la pasarela, caducaron sus claves o una actualización la rompió. Revisa su configuración y la cuenta de la pasarela.',
     },
   },
   {
@@ -320,12 +415,21 @@ const RULES: Rule[] = [
   {
     id: 'out-of-stock',
     severity: 'warning',
-    test: has(/No product is (in stock|available)|no published products/),
+    test: has(/No product is (in stock|available)|no published products|set in productUrl is sold out/),
     title: { en: 'No product can be bought', el: 'Κανένα προϊόν δεν μπορεί να αγοραστεί', es: 'No se puede comprar ningún producto' },
     detail: {
       en: 'Every product looks out of stock or unavailable. If that is unexpected, check stock sync; otherwise set "productUrl" for the monitor.',
       el: 'Όλα τα προϊόντα φαίνονται εξαντλημένα ή μη διαθέσιμα. Αν δεν είναι αναμενόμενο, ελέγξτε τον συγχρονισμό αποθήκης· αλλιώς ορίστε "productUrl" για τον έλεγχο.',
       es: 'Todos los productos parecen agotados o no disponibles. Si no es lo esperado, revisa la sincronización del inventario; si no, define «productUrl» para el monitor.',
+    },
+    platforms: {
+      OpenCart: {
+        detail: {
+          en: 'The products can be put into the cart, but the shop marks them as not in stock and does not open the checkout. If that is unexpected, check the quantities and the stock sync. If you sell without stock on purpose, switch on System › Settings › Edit › Option › Stock Checkout. If only some products are sold out, set "productUrl" to one that is always available.',
+          el: 'Τα προϊόντα μπαίνουν στο καλάθι, αλλά το κατάστημα τα σημειώνει ως μη διαθέσιμα και δεν ανοίγει το ταμείο. Αν δεν το περιμένατε, ελέγξτε τις ποσότητες και τον συγχρονισμό αποθέματος. Αν πουλάτε σκόπιμα χωρίς απόθεμα, ενεργοποιήστε το System › Settings › Edit › Option › Stock Checkout. Αν έχουν εξαντληθεί μόνο κάποια προϊόντα, ορίστε στο «productUrl» ένα που είναι πάντα διαθέσιμο.',
+          es: 'Los productos se pueden añadir al carrito, pero la tienda los marca como agotados y no abre el proceso de compra. Si no lo esperabas, revisa las cantidades y la sincronización de existencias. Si vendes sin existencias a propósito, activa System › Settings › Edit › Option › Stock Checkout. Si solo están agotados algunos productos, indica en «productUrl» uno que siempre esté disponible.',
+        },
+      },
     },
   },
   {
@@ -340,6 +444,101 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'catalog-mode',
+    severity: 'critical',
+    test: has(/shop is in catalog mode/),
+    title: { en: 'Buying is switched off in the whole shop', el: 'Οι αγορές είναι απενεργοποιημένες σε όλο το κατάστημα', es: 'La compra está desactivada en toda la tienda' },
+    detail: {
+      en: 'Catalog mode hides the cart and the "Add to cart" buttons from everybody. If the shop should sell, switch it off in the back office: Shop Parameters › Product Settings › Catalog mode. If the shop only shows its products on purpose, use the "website" preset for it instead of "prestashop".',
+      el: 'Η λειτουργία καταλόγου κρύβει από όλους το καλάθι και τα κουμπιά «Προσθήκη στο καλάθι». Αν το κατάστημα πρέπει να πουλά, απενεργοποιήστε την από το διαχειριστικό: Παράμετροι Καταστήματος › Ρυθμίσεις Προϊόντων › Λειτουργία καταλόγου. Αν το κατάστημα δείχνει απλώς τα προϊόντα του σκόπιμα, χρησιμοποιήστε τον έλεγχο «website» αντί για «prestashop».',
+      es: 'El modo catálogo oculta a todos el carrito y los botones «Añadir al carrito». Si la tienda debe vender, desactívalo en el back office: Parámetros de la tienda › Configuración de Productos › Modo catálogo. Si la tienda solo muestra sus productos a propósito, usa la comprobación «website» en lugar de «prestashop».',
+    },
+  },
+  {
+    id: 'no-buy-buttons',
+    severity: 'critical',
+    test: has(/has an add-to-cart button, so nobody can buy/),
+    title: { en: 'No product can be added to the cart', el: 'Κανένα προϊόν δεν μπορεί να μπει στο καλάθι', es: 'Ningún producto se puede añadir al carrito' },
+    detail: {
+      en: 'The product pages open, but the "Add to cart" button is missing from all of them. Either a theme or extension update removed it, or an extension that turns the shop into a catalogue is switched on. If the shop only shows its products on purpose, use the "website" preset instead of this one.',
+      el: 'Οι σελίδες των προϊόντων ανοίγουν, αλλά από όλες λείπει το κουμπί «Προσθήκη στο καλάθι». Είτε το αφαίρεσε κάποια ενημέρωση θέματος ή επέκτασης, είτε είναι ενεργή μια επέκταση που κάνει το κατάστημα απλό κατάλογο. Αν το κατάστημα σκόπιμα δείχνει μόνο τα προϊόντα, χρησιμοποιήστε το preset «website» αντί για αυτό.',
+      es: 'Las páginas de producto se abren, pero en todas falta el botón «Añadir al carrito». O lo eliminó la actualización de un tema o una extensión, o está activa una extensión que convierte la tienda en un catálogo. Si la tienda solo muestra sus productos a propósito, usa el preset «website» en lugar de este.',
+    },
+  },
+  {
+    id: 'prices-hidden',
+    severity: 'info',
+    test: has(/shows its prices only to customers who are logged in/),
+    title: { en: 'Only logged-in customers can buy here', el: 'Μόνο συνδεδεμένοι πελάτες μπορούν να αγοράσουν εδώ', es: 'Aquí solo pueden comprar los clientes con sesión iniciada' },
+    detail: {
+      en: 'The shop hides its prices from visitors (Customers › Groups › Visitor › "Show prices"), so there is no "Add to cart" button for them. This is common for wholesale shops and not a fault. JourneyGuard never logs in, so it checks only that the website opens: make a test purchase by hand from time to time. If guests should be able to buy, let the group Visitor see the prices.',
+      el: 'Το κατάστημα κρύβει τις τιμές από τους επισκέπτες (Πελάτες › Ομάδες › Επισκέπτης › «Εμφάνιση τιμών»), οπότε δεν υπάρχει γι\' αυτούς κουμπί «Προσθήκη στο καλάθι». Είναι συνηθισμένο σε καταστήματα χονδρικής και δεν είναι βλάβη. Το JourneyGuard δεν συνδέεται ποτέ, οπότε ελέγχει μόνο ότι ανοίγει η ιστοσελίδα: κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, επιτρέψτε στην ομάδα «Επισκέπτης» να βλέπει τις τιμές.',
+      es: 'La tienda oculta sus precios a los visitantes (Clientes › Grupos › Visitante › «Mostrar precios»), así que para ellos no hay botón «Añadir al carrito». Es habitual en tiendas mayoristas y no es una avería. JourneyGuard nunca inicia sesión, así que solo comprueba que la web se abre: haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, permite que el grupo Visitante vea los precios.',
+    },
+  },
+  {
+    id: 'checkout-form-missing',
+    severity: 'critical',
+    test: has(/opens without the checkout form/),
+    title: { en: 'The checkout has no form', el: 'Το ταμείο δεν έχει φόρμα', es: 'El proceso de compra no tiene formulario' },
+    detail: {
+      en: 'Customers reach the checkout and find nothing to fill in. In PrestaShop 9.2 this happens when the one-page checkout is switched on with a theme that does not support it (for example Classic): switch back to the checkout in steps, or use a theme that supports it. Otherwise look at the theme or checkout module you changed last.',
+      el: 'Οι πελάτες φτάνουν στο ταμείο και δεν βρίσκουν τίποτα να συμπληρώσουν. Στο PrestaShop 9.2 συμβαίνει όταν ενεργοποιηθεί το ταμείο μίας σελίδας με θέμα που δεν το υποστηρίζει (π.χ. το Classic): επιστρέψτε στο ταμείο με βήματα ή χρησιμοποιήστε θέμα που το υποστηρίζει. Αλλιώς ελέγξτε το θέμα ή το πρόσθετο ταμείου που αλλάξατε τελευταία.',
+      es: 'Los clientes llegan al proceso de compra y no encuentran nada que rellenar. En PrestaShop 9.2 ocurre cuando se activa el proceso de compra en una página con un tema que no lo admite (por ejemplo, Classic): vuelve al proceso por pasos o usa un tema que lo admita. Si no, revisa el tema o el módulo de compra que cambiaste por última vez.',
+    },
+    platforms: {
+      OpenCart: {
+        detail: {
+          en: 'Customers reach the checkout and find nothing to fill in. In OpenCart the parts of the checkout come from the server one by one, and one of them failed. It often starts with a checkout or payment extension, a modification or a theme update: look at the error log (System › Maintenance › Error Logs) and at what you changed last.',
+          el: 'Οι πελάτες φτάνουν στο ταμείο και δεν βρίσκουν τίποτα να συμπληρώσουν. Στο OpenCart τα μέρη του ταμείου έρχονται ένα ένα από τον server, και κάποιο απέτυχε. Συχνά ξεκινά από επέκταση ταμείου ή πληρωμών, τροποποίηση (modification) ή ενημέρωση θέματος: δείτε το αρχείο σφαλμάτων (System › Maintenance › Error Logs) και ό,τι αλλάξατε τελευταία.',
+          es: 'Los clientes llegan al proceso de compra y no encuentran nada que rellenar. En OpenCart las partes del proceso de compra llegan del servidor una a una, y alguna falló. A menudo empieza con una extensión de compra o de pago, una modificación o la actualización del tema: mira el registro de errores (System › Maintenance › Error Logs) y lo último que cambiaste.',
+        },
+      },
+    },
+  },
+  {
+    id: 'checkout-cut-off',
+    severity: 'critical',
+    test: has(/checkout page is cut off/),
+    title: { en: 'The checkout page stops halfway', el: 'Η σελίδα του ταμείου σταματά στη μέση', es: 'La página del proceso de compra se corta a la mitad' },
+    detail: {
+      en: 'Customers see the top of the checkout and nothing after it. A PHP error or an add-on ended the page early: look at the PHP error log around the time of this check, and at the add-on or theme you changed last.',
+      el: 'Οι πελάτες βλέπουν το πάνω μέρος του ταμείου και τίποτα μετά. Κάποιο σφάλμα PHP ή πρόσθετο σταμάτησε τη σελίδα νωρίτερα: δείτε το PHP error log για την ώρα του ελέγχου και το πρόσθετο ή το θέμα που αλλάξατε τελευταία.',
+      es: 'Los clientes ven la parte superior del proceso de compra y nada más. Un error de PHP o un complemento terminó la página antes de tiempo: mira el registro de errores de PHP a la hora de esta comprobación y el último complemento o tema que cambiaste.',
+    },
+  },
+  {
+    id: 'no-delivery',
+    severity: 'critical',
+    test: has(/offers no way of delivery/),
+    title: { en: 'Customers cannot choose a delivery method', el: 'Οι πελάτες δεν μπορούν να επιλέξουν τρόπο αποστολής', es: 'Los clientes no pueden elegir una forma de envío' },
+    detail: {
+      en: 'No carrier serves the address of the test guest, so the checkout ends there. Check that a carrier is active and covers the zone, weight and price (Shipping › Carriers). If you do not deliver to that address on purpose, set another one with the "guest" option.',
+      el: 'Καμία μεταφορική δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε η παραγγελία σταματά εκεί. Ελέγξτε ότι υπάρχει ενεργή μεταφορική που καλύπτει τη ζώνη, το βάρος και την τιμή (Αποστολή › Μεταφορείς). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
+      es: 'Ningún transportista atiende la dirección del invitado de prueba, así que la compra termina ahí. Comprueba que haya un transportista activo que cubra la zona, el peso y el precio (Transporte › Transportistas). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
+    },
+    platforms: {
+      OpenCart: {
+        detail: {
+          en: 'No delivery method serves the address of the test guest, so the checkout ends there. Check that one is enabled and covers the geo zone and the weight (Extensions › Shipping). If you do not deliver to that address on purpose, set another one with the "guest" option.',
+          el: 'Κανένας τρόπος αποστολής δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε το ταμείο σταματά εκεί. Ελέγξτε ότι υπάρχει ένας ενεργός που καλύπτει τη γεωγραφική ζώνη (geo zone) και το βάρος (Extensions › Shipping). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
+          es: 'Ningún método de envío cubre la dirección del invitado de prueba, así que el proceso de compra termina ahí. Comprueba que haya uno activo que cubra la zona geográfica (geo zone) y el peso (Extensions › Shipping). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
+        },
+      },
+    },
+  },
+  {
+    id: 'site-password',
+    severity: 'critical',
+    test: has(/HTTP 401 on|ERR_INVALID_AUTH_CREDENTIALS/),
+    title: { en: 'The site asks visitors for a password', el: 'Η ιστοσελίδα ζητά κωδικό από τους επισκέπτες', es: 'El sitio pide una contraseña a los visitantes' },
+    detail: {
+      en: 'The web server wants a user name and a password before it shows anything (often left over from the time the site was being built). Remove the password protection in your hosting panel or the .htaccess file if the site should be open to the public.',
+      el: 'Ο web server ζητά όνομα χρήστη και κωδικό πριν δείξει οτιδήποτε (συχνά έχει μείνει από την περίοδο κατασκευής της ιστοσελίδας). Αφαιρέστε την προστασία με κωδικό από τον πίνακα φιλοξενίας ή το αρχείο .htaccess, αν η ιστοσελίδα πρέπει να είναι ανοιχτή στο κοινό.',
+      es: 'El servidor web pide un usuario y una contraseña antes de mostrar nada (a menudo es un resto de cuando se construía el sitio). Quita la protección con contraseña en el panel de tu alojamiento o en el archivo .htaccess si el sitio debe estar abierto al público.',
+    },
+  },
+  {
     id: 'login-required',
     severity: 'info',
     test: has(/requires customers to log in before checkout/),
@@ -348,6 +547,22 @@ const RULES: Rule[] = [
       en: 'This is how the shop is set up, not a fault: guest checkout is off and accounts cannot be created at checkout (WooCommerce › Settings › Accounts & Privacy). JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops at the login. Make a test purchase by hand from time to time. If guests should be able to buy, switch guest checkout back on.',
       el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: η αγορά ως επισκέπτης είναι απενεργοποιημένη και δεν δημιουργείται λογαριασμός στο ταμείο (WooCommerce › Ρυθμίσεις › Απόρρητο & Λογαριασμοί). Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά στη σύνδεση. Κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, ενεργοποιήστε ξανά την αγορά ως επισκέπτης.',
       es: 'Así está configurada la tienda, no es una avería: la compra como invitado está desactivada y no se pueden crear cuentas durante el proceso de compra (WooCommerce › Ajustes › Cuentas y privacidad). JourneyGuard entra como invitado, así que comprueba la web, los productos y el carrito y se detiene en el inicio de sesión. Haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, vuelve a activar la compra como invitado.',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'This is how the shop is set up, not a fault: guest checkout is off (Shop Parameters › Order Settings) and the checkout sends guests to the login page. JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops at the login. Make a test purchase by hand from time to time. If guests should be able to buy, switch guest checkout back on.',
+          el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: η παραγγελία ως επισκέπτης είναι απενεργοποιημένη (Παράμετροι Καταστήματος › Ρυθμίσεις Παραγγελιών) και το ταμείο στέλνει τους επισκέπτες στη σελίδα σύνδεσης. Το JourneyGuard μπαίνει ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά στη σύνδεση. Κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν οι επισκέπτες πρέπει να μπορούν να αγοράζουν, ενεργοποιήστε ξανά την παραγγελία ως επισκέπτης.',
+          es: 'Así está configurada la tienda, no es una avería: el pedido como invitado está desactivado (Parámetros de la tienda › Configuración de Pedidos) y el proceso de compra envía a los invitados a la página de inicio de sesión. JourneyGuard entra como invitado, así que comprueba la web, los productos y el carrito y se detiene en el inicio de sesión. Haz una compra de prueba manualmente de vez en cuando. Si los invitados deben poder comprar, vuelve a activar el pedido como invitado.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'This is how the shop is set up, not a fault: guests cannot buy because Guest Checkout is off or prices show only after login (System › Settings › Edit › Option). JourneyGuard visits as a guest, so it checks the website, the products and the cart and stops there. Test the checkout by hand after updates.',
+          el: 'Έτσι είναι ρυθμισμένο το κατάστημα, δεν είναι βλάβη: οι επισκέπτες δεν μπορούν να αγοράσουν επειδή το Guest Checkout είναι κλειστό ή οι τιμές φαίνονται μόνο μετά τη σύνδεση (System › Settings › Edit › Option). Το JourneyGuard επισκέπτεται ως επισκέπτης, οπότε ελέγχει την ιστοσελίδα, τα προϊόντα και το καλάθι και σταματά εκεί. Δοκιμάζετε το ταμείο με το χέρι μετά από ενημερώσεις.',
+          es: 'Así está configurada la tienda, no es un fallo: los invitados no pueden comprar porque Guest Checkout está desactivado o los precios solo se muestran tras iniciar sesión (System › Settings › Edit › Option). JourneyGuard visita como invitado, así que comprueba el sitio, los productos y el carrito y se detiene ahí. Prueba el proceso de compra a mano después de las actualizaciones.',
+        },
+      },
     },
   },
   {
@@ -407,6 +622,12 @@ const RULES: Rule[] = [
   },
 ];
 
+/** What a rule says on this platform: menus and add-ons have other names in each. */
+function wording(rule: Rule, platform: unknown, language: Language): Pick<Hint, 'title' | 'detail'> {
+  const own = rule.platforms?.[String(platform)];
+  return { title: (own?.title ?? rule.title)[language], detail: (own ?? rule).detail[language] };
+}
+
 export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   if (run.status === 'passed') return [];
   const failed = run.stages.find((s) => s.status === 'failed');
@@ -422,7 +643,7 @@ export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   const hints: Hint[] = [];
   for (const rule of RULES) {
     if (rule.test(run, haystack)) {
-      hints.push({ id: rule.id, severity: rule.severity, title: rule.title[language], detail: rule.detail[language] });
+      hints.push({ id: rule.id, severity: rule.severity, ...wording(rule, run.info.platform, language) });
     }
   }
   // Specific causes make the generic hints redundant.
@@ -434,11 +655,11 @@ export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   });
 }
 
-/** The same hints in another language. */
-export function rewordHints(hints: Hint[], language: Language): Hint[] {
-  return hints.map((h) => {
+/** The hints of a run in another language. */
+export function rewordHints(run: RunResult, language: Language): Hint[] {
+  return run.hints.map((h) => {
     const rule = RULES.find((r) => r.id === h.id);
-    return rule ? { ...h, title: rule.title[language], detail: rule.detail[language] } : h;
+    return rule ? { ...h, ...wording(rule, run.info.platform, language) } : h;
   });
 }
 

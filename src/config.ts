@@ -5,7 +5,7 @@ import { parseDocument } from 'yaml';
 import type { AlertConfig, Config, JourneyConfig, Language, MaintenanceWindow, Settings, SiteConfig, Step } from './types.js';
 import { STEP_ACTIONS } from './types.js';
 import { asText, closest, deepInterpolate, parseDuration } from './util.js';
-import { PRESET_NAMES, PRESET_OPTIONS } from './presets/index.js';
+import { PRESET_NAMES, PRESET_OPTIONS, optInElsewhere, uselessOptions } from './presets/index.js';
 import { destinationKey, looksSecret } from './alerts/routing.js';
 import { FEW_FREE_MINUTES, freeMinutes, hoursText, isTimeZone, looksSwapped, looksSwappedQuiet, parseQuietHours, parseRemindEvery, parseWindow, windowLength, windowText, quietRange } from './timewindow.js';
 import { VERSION } from './version.js';
@@ -196,6 +196,7 @@ function validateJourney(j: unknown, where: string, problems: string[], warnings
   if (hasPreset && !PRESET_NAMES.includes(j.preset as string)) {
     problems.push(`${where}.preset: unknown preset "${String(j.preset)}" (available: ${PRESET_NAMES.join(', ')})`);
   }
+  if (hasPreset && isObject(j.options)) warnings.push(...uselessOptions(j.preset as string, j.options, PRESET_OPTIONS[j.preset as string] ?? []).map((note) => `${where}.options.${note}`));
   if (!hasPreset && typeof j.name !== 'string') problems.push(`${where}: custom journeys need a "name"`);
   if (hasSteps) (j.steps as unknown[]).forEach((s, i) => validateStep(s, `${where}.steps[${i}]`, problems));
   if (hasStages) {
@@ -475,12 +476,12 @@ const EXPLAINED_KEYS: Partial<Record<string, string[]>> = {
  * nothing; but a slip in "globalAlerts" or "quietHours" decides who is told, and when. Reads the file as it was written.
  */
 function warnUnknownKeys(raw: Record<string, unknown>, warnings: string[]): void {
-  const look = (value: unknown, kind: keyof typeof KNOWN_KEYS | 'options', where: string, known: string[]) => {
+  const look = (value: unknown, kind: keyof typeof KNOWN_KEYS | 'options', where: string, known: string[], preset = '') => {
     if (!isObject(value)) return;
     for (const key of Object.keys(value)) {
       // "x-..." is the usual name for a block that is only there to be repeated with a YAML anchor.
       if (known.includes(key) || EXPLAINED_KEYS[kind]?.includes(key) || key.startsWith('x-')) continue;
-      const meant = closest(key, known);
+      const meant = optInElsewhere(preset, key) ?? closest(key, known);
       const advice =
         kind === 'journey' && PRESET_OPTIONS[String(value.preset)]?.includes(key)
           ? 'write it under "options:"'
@@ -512,7 +513,7 @@ function warnUnknownKeys(raw: Record<string, unknown>, warnings: string[]): void
       if (!isObject(j)) return;
       // Not there when the preset is written as a variable.
       const options = PRESET_OPTIONS[String(j.preset)];
-      if (options) look(j.options, 'options', `${where}options.`, options);
+      if (options) look(j.options, 'options', `${where}options.`, options, String(j.preset));
       each(j.steps, (step, n) => lookIn(step, 'step', `${where}steps[${n}].`));
       each(j.stages, (stage, s) => {
         lookIn(stage, 'stage', `${where}stages[${s}].`);

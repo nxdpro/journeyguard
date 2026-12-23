@@ -27,6 +27,6 @@ export function translateRun(run: RunResult, from: Language, to: Language): RunR
     journeyName: relabel(run.journeyName, from, to),
     failedStage: run.failedStage && relabel(run.failedStage, from, to),
     stages: run.stages.map((s) => ({ ...s, name: relabel(s.name, from, to), reason: s.reason && translateReason(s.reason, from, to) })),
-    hints: rewordHints(run.hints, to),
+    hints: rewordHints(run, to),
   };
 }

@@ -12,9 +12,15 @@ import { renderSites } from '../src/render.js';
 import { buildViews } from '../src/report.js';
 import { resolveSites } from '../src/resolve.js';
 import { listen } from '../src/server.js';
+import type { Language, RunResult } from '../src/types.js';
 import { runWith, shop, useDemoShop } from './helpers/demo.js';
+import { check as checkOpenCart, shops, useOpenCart } from './helpers/opencart-shop.js';
+import { check as checkPrestaShop, shop as prestashop, usePrestaShop } from './helpers/prestashop-shop.js';
+import { LANGS, withReaders } from './helpers/readers.js';
 
 useDemoShop();
+usePrestaShop();
+useOpenCart();
 
 const GREEK = /[\u0370-\u03ff\u1f00-\u1fff]/;
 interface Payload {
@@ -119,3 +125,62 @@ describe('a language per channel, with real checks', () => {
     });
   });
 });
+
+/** What a run says to its readers. How long it took and which addresses it met differ from one check to the next. */
+const words = (run: RunResult) => ({
+  journey: run.journeyName,
+  failedStage: run.failedStage,
+  stages: run.stages.map((s) => [s.name, s.status, s.reason]),
+  hints: run.hints,
+});
+
+const SHOPS = [
+  {
+    preset: 'prestashop',
+    url: () => prestashop.url,
+    set: (mode: string) => prestashop.setMode(mode as 'none'),
+    check: (mode: string, options: Record<string, unknown>, language: Language) => checkPrestaShop(mode as 'none', options, { language }),
+    broken: ['cart-lost', 'checkout-no-form'],
+    login: 'login',
+    optIn: 'createGuest',
+    others: /WooCommerce|WordPress|Shopify|OpenCart|fillCheckout/,
+  },
+  {
+    preset: 'opencart',
+    url: () => shops[3].url,
+    set: (mode: string) => shops[3].setMode(mode as 'none'),
+    check: (mode: string, options: Record<string, unknown>, language: Language) => checkOpenCart(3, mode as 'none', options, { language }),
+    broken: ['cart-lost', 'checkout-empty'],
+    login: 'guest-off',
+    optIn: 'fillCheckout',
+    others: /WooCommerce|WordPress|Shopify|PrestaShop|createGuest/,
+  },
+];
+
+for (const s of SHOPS) {
+  describe(`${s.preset}: a language per channel`, () => {
+    test('healthy, broken and with a login: a stored run reads as if it was made in the language of the reader', async () => {
+      const cases: [string, Record<string, unknown>][] = [['none', {}], ['none', { [s.optIn]: true, expectPayments: ['Viva'] }], [s.login, {}], ...s.broken.map((mode): [string, Record<string, unknown>] => [mode, {}])];
+      for (const [mode, options] of cases) {
+        const made = {} as Record<Language, RunResult>;
+        for (const lang of LANGS) made[lang] = await s.check(mode, options, lang);
+        if (mode !== 'none') assert.ok(made.en.hints.length, `${mode}: a hint to reword`);
+        for (const from of LANGS) {
+          for (const to of LANGS) assert.deepEqual(words(translateRun(made[from], from, to)), words(made[to]), `${mode} ${JSON.stringify(options)}: ${from} -> ${to}`);
+          assert.doesNotMatch(JSON.stringify(words(made[from])), s.others, `${mode}: ${from}`);
+        }
+      }
+    });
+
+    test('the messages, from an installation in each language to a reader of each other one', async () => {
+      for (const language of LANGS) {
+        await withReaders(s.url(), { preset: s.preset }, language, async (r) => {
+          for (const [mode, event] of [['cart-lost', 'failure'], ['none', 'recovery'], [s.login, 'login-started']] as const) {
+            s.set(mode);
+            assert.deepEqual((await r.run()).events, [event], `${language}: ${mode}`);
+          }
+        });
+      }
+    });
+  });
+}

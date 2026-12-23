@@ -21,6 +21,8 @@ const SUCCESS_MARKERS = [
   '.elementor-message-success',
   '.ff-message-success',
   '.nf-response-msg',
+  // PrestaShop's contactform module
+  'section.contact-form form .alert-success',
   '[data-journeyguard="success"]',
 ];
 /**
@@ -34,6 +36,7 @@ const SEND_FAILURE_MARKERS = [
   '.wpforms-error-container',
   '.elementor-message-danger',
   '.et-pb-contact-message ul',
+  'section.contact-form form .alert-danger',
 ];
 /** Anti-spam rejected the test. Contact Form 7 shows the same text as a mail failure, so the class decides. */
 const SPAM_MARKERS = ['form.wpcf7-form.spam', '.wpcf7-spam-blocked'];

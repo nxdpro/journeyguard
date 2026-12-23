@@ -44,6 +44,7 @@ export interface RenderOptions {
 
 const INFO_LABELS: Record<string, [string, string, string, (v: string | number | boolean, lang: Language) => string]> = {
   homepageLoadMs: ['Homepage load', 'Φόρτωση αρχικής', 'Carga de la página de inicio', (v) => formatDuration(Number(v))],
+  platform: ['Platform', 'Πλατφόρμα', 'Plataforma', String],
   product: ['Product', 'Προϊόν', 'Producto', String],
   cartItems: ['Items in cart', 'Τεμάχια στο καλάθι', 'Artículos en el carrito', String],
   paymentMethods: ['Payment methods', 'Τρόποι πληρωμής', 'Métodos de pago', String],

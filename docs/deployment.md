@@ -116,7 +116,7 @@ With a GitHub account you do not need a server at all: a scheduled workflow runs
 
 ## CI: smoke-test every deploy
 
-Run the same journeys after each deploy and fail the pipeline when one breaks. `--no-alerts` ignores the alert settings (and their secrets); the HTML report with screenshots is attached to the run. Every `run` checks every journey, so in a CI configuration set `submit: false` on `contact-form` journeys, or each deploy sends a real message.
+Run the same journeys after each deploy and fail the pipeline when one breaks. `--no-alerts` ignores the alert settings (and their secrets); the HTML report with screenshots is attached to the run. Every `run` checks every journey, so in a CI configuration set `submit: false` on `contact-form` journeys, or each deploy sends a real message, and leave out `prestashop` journeys with `createGuest: true`, or each deploy adds a guest customer to the shop.
 
 ```yaml
 # .github/workflows/smoke.yml
@@ -158,7 +158,7 @@ journeyguard resume
 | `journeyguard resume` | Ends the pauses of the sites of the configuration file; with `--site "My Shop"` only of this site |
 
 - **Every pause ends by itself**, so a script that dies half way cannot leave the shop unwatched. Give it a little more time than the deployment needs. A new `pause` takes the place of the one before it.
-- **After every pause, each journey of the paused sites is checked once**, whatever its interval, also when the pause ended by itself: by `start` within seconds, with cron at the next call of `run --due`. If the deployment broke the checkout, that is when you hear about it. A contact form that submits sends one test message after each such pause. If that check cannot run (the browser does not start), it is tried again: with cron at the next call, with `start` after ten minutes and then after growing pauses.
+- **After every pause, each journey of the paused sites is checked once**, whatever its interval, also when the pause ended by itself: by `start` within seconds, with cron at the next call of `run --due`. If the deployment broke the checkout, that is when you hear about it. A contact form that submits sends one test message after each such pause, and a `prestashop` journey with `createGuest: true` leaves one test guest. If that check cannot run (the browser does not start), it is tried again: with cron at the next call, with `start` after ten minutes and then after growing pauses.
 - `--site` takes the name of the site as it is in the file (capital letters and accents make no difference), or its id, the name of its folder under `runs/` in the data folder.
 - To test the shop while it is still paused, run `journeyguard run --site "My Shop"`: it checks, answers with its exit code, and sends no alert.
 - Work that comes back every week belongs in the configuration file, as a [maintenance window](configuration.md#maintenance). `resume` does not end such a window. After a window, only what became due during it is checked.
@@ -195,7 +195,7 @@ docker compose up -d --force-recreate     # systemd: sudo systemctl restart jour
 - **"the environment variable X is not set":** add `X` to `.env` next to `journeyguard.yml`, then restart.
 - **"Chromium is not installed" or missing libraries** (Node.js only): run the `playwright install --with-deps` line again from the app folder.
 - **A journey shows *not tested* behind a firewall:** see [Allow-listing JourneyGuard](firewalls.md) for Cloudflare, Wordfence, Sucuri and Imunify360.
-- **A false alarm:** run the site's journeys once with details, `journeyguard run --site "My Shop" --no-alerts` (with Docker Compose: `docker compose run --rm journeyguard run --site "My Shop" --no-alerts`; if the site has a contact-form journey, this also sends its test message), then [report it](https://github.com/nxdpro/journeyguard/issues/new/choose). `check` is not the same test: it runs only the presets it detects, without your options, custom journeys or headers. False alarms are the bugs we fix first.
+- **A false alarm:** run the site's journeys once with details, `journeyguard run --site "My Shop" --no-alerts` (with Docker Compose: `docker compose run --rm journeyguard run --site "My Shop" --no-alerts`; if the site has a contact-form journey, this also sends its test message, and a `prestashop` journey with `createGuest: true` leaves one more test guest), then [report it](https://github.com/nxdpro/journeyguard/issues/new/choose). `check` is not the same test: it runs only the presets it detects, without your options, custom journeys or headers. False alarms are the bugs we fix first.
 
 ## Backups
 

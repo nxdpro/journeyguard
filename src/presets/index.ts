@@ -1,15 +1,20 @@
 import { contactFormPreset } from './contact-form.js';
+import { opencartPreset } from './opencart.js';
 import type { PresetBuilder } from './options.js';
+import { prestashopPreset } from './prestashop.js';
 import { shopifyPreset } from './shopify.js';
 import { websitePreset } from './website.js';
 import { woocommercePreset } from './woocommerce.js';
 
+export { optInElsewhere, uselessOptions } from './options.js';
 export type { PresetBuilder, PresetJourney } from './options.js';
 
 export const PRESETS: Record<string, PresetBuilder> = {
   website: websitePreset,
   woocommerce: woocommercePreset,
   shopify: shopifyPreset,
+  prestashop: prestashopPreset,
+  opencart: opencartPreset,
   'contact-form': contactFormPreset,
 };
 
@@ -18,6 +23,8 @@ export const PRESET_OPTIONS: Record<string, string[]> = {
   website: ['pages', 'ssl', 'sslMinDays'],
   woocommerce: ['productUrl', 'shopPath', 'cartPath', 'checkoutPath', 'payment', 'expectPayments', 'paymentMemory'],
   shopify: ['productHandle', 'payment'],
+  prestashop: ['productUrl', 'categoryPath', 'cartPath', 'checkoutPath', 'payment', 'createGuest', 'guest', 'expectPayments'],
+  opencart: ['productUrl', 'cartPath', 'checkoutPath', 'payment', 'fillCheckout', 'guest', 'expectPayments'],
   'contact-form': ['path', 'form', 'email', 'phone', 'message', 'fields', 'successText', 'captcha', 'submit'],
 };
 

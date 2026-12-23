@@ -1,8 +1,7 @@
-import type { Response } from 'playwright';
 import type { PaymentMethod, StepContext } from '../types.js';
 import { gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
 import { resolveUrl, truncate } from '../util.js';
-import { assertNoErrorPage, detectGateways, GATEWAY_SIGNATURES, hrefOf, noFatalErrors, pageText, plain, pollJson, recordLoadTime } from './common.js';
+import { assertNoErrorPage, CUT_OFF, detectGateways, finishedByServer, GATEWAY_SIGNATURES, hrefOf, LOGIN_REQUIRED, noFatalErrors, pageText, plain, pollJson, recordLoadTime } from './common.js';
 import { label, optBool, optStr, optStrings, type PresetBuilder } from './options.js';
 
 interface StoreProduct {
@@ -42,9 +41,8 @@ const PAYMENT_METHOD_ITEMS = [
 ].join(', ');
 const PLACE_ORDER = ['#place_order', '.wc-block-components-checkout-place-order-button'];
 const EMPTY_CART = ['.cart-empty', '.wc-empty-cart-message', '.wc-block-cart__empty-cart__title', '.wc-block-checkout-empty', '.wc-block-checkout-empty__title'];
-/** Said (and translated in i18n.ts) when the shop sells to logged-in customers only. */
-const LOGIN_REQUIRED =
-  'The shop requires customers to log in before checkout, so the guest check stops here. The checkout form and the payment methods were not checked: JourneyGuard never logs in.';
+/** The wrapper of WooCommerce's checkout: a finished page closes its html tag after it. */
+const CHECKOUT_WRAPPER = /<div[^>]*\sclass=["']?[^"'>]*\bwoocommerce\b/;
 
 /**
  * Runs in the page. 'login' when WooCommerce shows "log in first" where the checkout form belongs
@@ -88,23 +86,6 @@ function loginRequiredInPage(): 'login' | 'php-fatal' | false {
     if (said.length > 0) return 'login';
   }
   return false;
-}
-
-/** Said when the classic checkout stops where its form belongs and the server never finished the page. */
-const CUT_OFF = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often a plugin that ends the page early, or a PHP error)';
-
-/**
- * True when the raw answer of the server carries the closing html tag after the checkout wrapper.
- * The browser closes every open tag by itself, so the page it shows always looks complete; only the
- * bytes that were sent tell a finished page from one that was cut off while it was being built, and
- * a page that was cut off has no closing tag at all. What follows the tag says nothing: page caches
- * sign there, and statistics snippets or a notice printed at shutdown land there too. An answer that
- * cannot be read is not a finished page.
- */
-async function finishedByServer(response: Response | null): Promise<boolean> {
-  const body = (response ? await response.text().catch(() => '') : '').toLowerCase();
-  const wrapper = body.search(/<div[^>]*\sclass=["']?[^"'>]*\bwoocommerce\b/);
-  return body.lastIndexOf('</html>') > wrapper;
 }
 
 async function findProductUrl(ctx: StepContext, shopPath: string): Promise<string> {
@@ -411,7 +392,7 @@ export const woocommercePreset: PresetBuilder = (options, { lang }) => {
                 // a page that died at that spot with a message. Only the first one was sent to the
                 // end. The block checkout says it with a prompt of its own, which nothing else prints.
                 const blockPrompt = (await ctx.page.locator('.wc-block-must-login-prompt').count()) > 0;
-                if (!blockPrompt && !(await finishedByServer(response))) throw new StepError(CUT_OFF);
+                if (!blockPrompt && !(await finishedByServer(response, CHECKOUT_WRAPPER))) throw new StepError(CUT_OFF);
                 ctx.info.loginRequired = true;
                 throw new NotTestedError(LOGIN_REQUIRED);
               }

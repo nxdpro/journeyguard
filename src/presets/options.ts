@@ -1,4 +1,5 @@
 import type { InboxConfig, Language, Stage } from '../types.js';
+import { closest } from '../util.js';
 
 export interface PresetJourney {
   name: string;
@@ -42,6 +43,33 @@ export function optRecord(o: Record<string, unknown>, key: string): Record<strin
   return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, String(val)]));
 }
 
+/** The presets whose Payment stage needs a "yes" from the owner, and the option that gives it. */
+const OPT_IN: Record<string, string> = { prestashop: 'createGuest', opencart: 'fillCheckout' };
+
+/** What this preset calls an option that says "yes" in another preset: two shops of one agency are easily mixed up. */
+export function optInElsewhere(preset: string, key: string): string | undefined {
+  return Object.values(OPT_IN).includes(key) ? OPT_IN[preset] : undefined;
+}
+
+/**
+ * Options that do nothing the way they are written. Unsaid, the owner believes that a payment method is watched.
+ * An option that the preset does not know at all is named with the other unknown settings, in src/config.ts.
+ * `known` is the list of what the preset reads.
+ */
+export function uselessOptions(preset: string, options: Record<string, unknown>, known: string[]): string[] {
+  const optIn = OPT_IN[preset];
+  if (!optIn) return [];
+  const off = !optBool(options, 'payment', true) ? 'while payment is false' : !optBool(options, optIn, false) ? `without ${optIn}: true` : '';
+  if (!off) return [];
+  // The "yes" is there under a wrong name. The unknown settings name it already, and with the right name the rest works.
+  const misnamed = (key: string) => !known.includes(key) && optBool(options, key, false) && (optInElsewhere(preset, key) ?? closest(key, known)) === optIn;
+  if (optBool(options, 'payment', true) && Object.keys(options).some(misnamed)) return [];
+  const notes: string[] = [];
+  if (optStrings(options, 'expectPayments').length) notes.push(`expectPayments: has no effect ${off}, so these payment methods are not watched`);
+  if (Object.keys(optRecord(options, 'guest')).length) notes.push(`guest: has no effect ${off}`);
+  return notes;
+}
+
 export const LABELS = {
   website: ['Website', 'Ιστοσελίδα', 'Sitio web'],
   homepage: ['Homepage', 'Αρχική σελίδα', 'Página de inicio'],
@@ -59,6 +87,8 @@ export const LABELS = {
   websiteJourney: ['Website health', 'Υγεία ιστοσελίδας', 'Estado del sitio web'],
   wooJourney: ['Shop checkout (WooCommerce)', 'Αγορά από το eShop (WooCommerce)', 'Compra en la tienda (WooCommerce)'],
   shopifyJourney: ['Shop checkout (Shopify)', 'Αγορά από το eShop (Shopify)', 'Compra en la tienda (Shopify)'],
+  prestashopJourney: ['Shop checkout (PrestaShop)', 'Αγορά από το eShop (PrestaShop)', 'Compra en la tienda (PrestaShop)'],
+  opencartJourney: ['Shop checkout (OpenCart)', 'Αγορά από το eShop (OpenCart)', 'Compra en la tienda (OpenCart)'],
   contactJourney: ['Contact form', 'Φόρμα επικοινωνίας', 'Formulario de contacto'],
   safeMode: [
     'Safe mode: JourneyGuard never submits real orders or payments',
@@ -66,6 +96,16 @@ export const LABELS = {
     'Modo seguro: JourneyGuard nunca envía pedidos ni pagos reales',
   ],
   paymentDisabled: ['Disabled in options (payment: false)', 'Ο έλεγχος είναι απενεργοποιημένος στις ρυθμίσεις (payment: false)', 'Desactivado en las opciones (payment: false)'],
+  paymentNeedsGuest: [
+    'PrestaShop shows the payment methods only after a name, an email and an address, and stores them as a customer. JourneyGuard creates nothing in your shop unless you ask for it (option createGuest: true)',
+    'Το PrestaShop εμφανίζει τους τρόπους πληρωμής μόνο αφού δοθούν όνομα, email και διεύθυνση, και τα αποθηκεύει ως πελάτη. Το JourneyGuard δεν δημιουργεί τίποτα στο κατάστημά σας αν δεν το ζητήσετε (επιλογή createGuest: true)',
+    'PrestaShop muestra los métodos de pago solo después de indicar nombre, email y dirección, y los guarda como cliente. JourneyGuard no crea nada en tu tienda si no lo pides (opción createGuest: true)',
+  ],
+  paymentNeedsDetails: [
+    'OpenCart shows the payment methods only after a name, an email and an address. JourneyGuard types nothing into your checkout unless you ask for it (option fillCheckout: true)',
+    'Το OpenCart εμφανίζει τους τρόπους πληρωμής μόνο αφού δοθούν όνομα, email και διεύθυνση. Το JourneyGuard δεν συμπληρώνει τίποτα στο ταμείο σας αν δεν το ζητήσετε (επιλογή fillCheckout: true)',
+    'OpenCart muestra los métodos de pago solo después de indicar nombre, email y dirección. JourneyGuard no escribe nada en tu proceso de compra si no lo pides (opción fillCheckout: true)',
+  ],
   inboxOff: [
     'No mailbox is configured, so delivery is not checked (add an "inbox" block to this journey)',
     'Δεν έχει οριστεί γραμματοκιβώτιο, οπότε η παράδοση δεν ελέγχεται (προσθέστε ενότητα "inbox" σε αυτή τη διαδρομή)',

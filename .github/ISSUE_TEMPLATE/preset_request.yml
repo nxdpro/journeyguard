@@ -6,7 +6,7 @@ body:
     id: platform
     attributes:
       label: Platform or journey
-      placeholder: e.g. PrestaShop 8 checkout, OpenCart, booking form, newsletter sign-up
+      placeholder: e.g. Magento 2 checkout, booking form, newsletter sign-up
     validations: { required: true }
   - type: textarea
     id: steps

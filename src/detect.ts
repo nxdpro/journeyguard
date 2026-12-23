@@ -62,6 +62,11 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
     return hit;
   };
   const header = (name: string) => headers.get(name) ?? '';
+  const cookie = (re: RegExp, label: string) => {
+    const hit = headers.getSetCookie().some((c) => re.test(c));
+    if (hit) signals.push(label);
+    return hit;
+  };
 
   let platform: Platform = 'unknown';
   // Only technical traces count: a page that merely mentions "WooCommerce" or "Shopify" in its
@@ -75,12 +80,32 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
     'WooCommerce assets',
   );
   const wp = test(/\/wp-content\/|\/wp-includes\/|<meta[^>]+generator[^>]+WordPress/i, 'WordPress paths');
-  if (shopify) platform = 'shopify';
+  // A shop with a WordPress blog shows pictures from it, and a blog links to its shop. What the page runs
+  // on is told by what the shop's own software prints: its data in a script, or its scripts and styles.
+  const presta = /<script\b[^>]*>(?:(?!<\/script)[\s\S])*?\bvar prestashop\s*=/i.test(html);
+  const wpAssets = /<(?:script|link)\b[^>]*\/wp-(?:content|includes)\/|<meta[^>]+generator[^>]+WordPress/i.test(html);
+  const own = headers.getSetCookie().some((c) => /^OCSESSID=/.test(c));
+  const opencart = (own || (!wpAssets && !woo)) && /<script\b[^>]*\ssrc=["']?[^"'\s>]*catalog\/view\/javascript\//i.test(html);
+  if (presta || opencart) {
+    signals.splice(0, signals.length, presta ? 'PrestaShop' : 'OpenCart');
+    platform = presta ? 'prestashop' : 'opencart';
+  } else if (shopify) platform = 'shopify';
   else if (woo) platform = 'woocommerce';
   else if (wp) platform = 'wordpress';
-  else if (test(/var prestashop\s*=|\/modules\/ps_[a-z]|<meta[^>]+generator[^>]+PrestaShop/i, 'PrestaShop')) platform = 'prestashop';
+  else if (
+    test(/var prestashop\s*=|\/modules\/ps_[a-z]|<meta[^>]+generator[^>]+PrestaShop/i, 'PrestaShop') ||
+    // A shop in maintenance mode shows a page without any script, and still names its cookie.
+    test(/id=["']layout-error["'][\s\S]*page-(?:content--)?maintenance\b/i, 'PrestaShop maintenance page') ||
+    cookie(/^PrestaShop-[0-9a-f]+=/, 'PrestaShop cookie')
+  )
+    platform = 'prestashop';
   else if (test(/Magento_|mage\/cookies|data-mage-init/i, 'Magento')) platform = 'magento';
-  else if (test(/catalog\/view\/theme|index\.php\?route=common\/home/i, 'OpenCart')) platform = 'opencart';
+  else if (
+    test(/(?:src|href)=["']?[^"'\s>]*(?:catalog\/view\/(?:theme|javascript|stylesheet)\/|[?;&]route=common\/home\b)/i, 'OpenCart') ||
+    // Set on every page, also by a theme that packs its files under other names, and in maintenance mode.
+    cookie(/^OCSESSID=/, 'OpenCart cookie')
+  )
+    platform = 'opencart';
   else if (test(/static\.wixstatic\.com|wix-bolt/i, 'Wix')) platform = 'wix';
   else if (test(/static1\.squarespace\.com|<!-- This is Squarespace\. -->/i, 'Squarespace')) platform = 'squarespace';
 
@@ -96,11 +121,17 @@ export function detectFromHtml(html: string, headers: Headers = new Headers()): 
   return { platform, signals, captcha, cdn };
 }
 
+/** How many fields a visitor types or chooses something in. */
+const fieldCount = (form: string) =>
+  (form.match(/<(?:input|textarea|select)\b[^>]*>/gi) ?? []).filter((t) => !/\stype=["']?(?:hidden|submit|button|image|reset|checkbox|radio)\b/i.test(t)).length;
+
 /** A server-rendered form with an email field or a message box (not a search or comment form). */
 export function hasContactForm(html: string): boolean {
   const forms = html.match(/<form\b[\s\S]*?<\/form>/gi) ?? [];
   return forms.some(
     (f) =>
+      // An email field alone is a newsletter box, whatever its form is called, and a password is a login.
+      (/<textarea/i.test(f) || (fieldCount(f) > 1 && !/type=["']?password/i.test(f))) &&
       !/id=["']commentform["']|wp-comments-post\.php|role=["']search["']|class=["'][^"']*search-form/i.test(f.slice(0, 400)) &&
       // A newsletter box (email only, no message) is not a contact form.
       !(/mc4wp|newsletter|subscribe|mailpoet|klaviyo|sib_signup/i.test(f.slice(0, 400)) && !/<textarea/i.test(f)) &&
@@ -110,9 +141,10 @@ export function hasContactForm(html: string): boolean {
 
 export function findContactPath(html: string, base: string): string | undefined {
   const origin = new URL(base).origin;
-  const re = /<a\s[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\s[^>]*href=["']((?:[^"'#&]|&(?!#)|&#(?:0*38|x0*26);)+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (let m = re.exec(html); m; m = re.exec(html)) {
-    const href = m[1]!;
+    // In HTML the "&" between two parameters is written "&amp;".
+    const href = m[1]!.replace(/&(?:amp|#0*38|#x0*26);/gi, '&');
     const text = m[2]!.replace(/<[^>]+>/g, ' ');
     let decoded = href;
     try {
@@ -123,7 +155,8 @@ export function findContactPath(html: string, base: string): string | undefined 
     if (/contact|epikoinon|επικοιν|kontakt/i.test(`${decoded} ${text}`)) {
       try {
         const u = new URL(href, base);
-        if (u.origin === origin) return u.pathname;
+        // Shops without friendly addresses have the page in the parameters: /index.php?controller=contact.
+        if (u.origin === origin) return u.pathname + u.search;
       } catch {
         // ignore malformed links
       }
@@ -136,6 +169,8 @@ export function suggestJourneys(platform: Platform, contactPath?: string): Journ
   const journeys: JourneyConfig[] = [{ preset: 'website' }];
   if (platform === 'woocommerce') journeys.push({ preset: 'woocommerce' });
   if (platform === 'shopify') journeys.push({ preset: 'shopify' });
+  if (platform === 'prestashop') journeys.push({ preset: 'prestashop' });
+  if (platform === 'opencart') journeys.push({ preset: 'opencart' });
   if (contactPath) journeys.push({ preset: 'contact-form', options: { path: contactPath } });
   return journeys;
 }

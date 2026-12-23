@@ -1,0 +1,25 @@
+# A PrestaShop shop (beta; PrestaShop 1.7 or newer).
+# PrestaShop shows its payment methods only after it has stored a customer, so the everyday journey
+# stops at the checkout form and creates nothing in the shop.
+sites:
+  - name: My PrestaShop
+    url: https://shop.example.com   # replace with your shop
+    journeys:
+      - preset: website
+      - preset: prestashop
+        interval: 15m
+        # options:
+        #   productUrl: /6-my-product.html   # a product that is always in stock
+
+      # Optional: check the delivery and payment methods once a day.
+      # Every run leaves ONE GUEST CUSTOMER with one address in your shop. It never places an order.
+      # "journeyguard run" does not wait for the day to pass: in cron use "run --due", and leave this out in CI.
+      # - preset: prestashop
+      #   name: Payment methods
+      #   options:
+      #     createGuest: true
+      #     expectPayments: [Viva]            # must stay on offer
+      #     guest:
+      #       email: journeyguard-test@example.com
+      #       postcode: "10563"
+      #       city: Αθήνα

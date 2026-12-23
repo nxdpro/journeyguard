@@ -1,0 +1,21 @@
+# An OpenCart shop (beta; OpenCart 3.0 or 4, found by itself).
+# OpenCart shows its payment methods only after a name and an address, so by default the journey stops
+# at the checkout form and types nothing into it.
+sites:
+  - name: My OpenCart
+    url: https://shop.example.com   # replace with your shop
+    journeys:
+      - preset: website
+      - preset: opencart
+        interval: 15m
+        # options:
+        #   productUrl: /index.php?route=product/product&product_id=40   # a product that is always in stock
+        #
+        #   # Optional: check the delivery and payment methods too. Every run types a TEST GUEST into the
+        #   # checkout; OpenCart keeps the details in the visitor's session. It never places an order.
+        #   fillCheckout: true
+        #   expectPayments: [Viva]            # must stay on offer
+        #   guest:
+        #     email: journeyguard-test@example.com
+        #     postcode: "10563"
+        #     city: Αθήνα

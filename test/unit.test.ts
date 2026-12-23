@@ -239,11 +239,18 @@ test('hasContactForm ignores search, comment and email-less forms', () => {
   assert.equal(hasContactForm('<form role="search"><input type="text" name="s"></form>'), false);
   assert.equal(hasContactForm('<form id="commentform" action="/wp-comments-post.php"><textarea></textarea><input type="email"></form>'), false);
   assert.equal(hasContactForm('<p>Call us on 25 000000</p>'), false);
+  // PrestaShop's newsletter box: only an email, and nothing at its start says "newsletter".
+  assert.equal(hasContactForm('<form class="col-lg-6"><input type="hidden" name="x"><input type="email" name="email"><input type="checkbox" name="psgdpr"><input type="submit" name="go"></form>'), false);
+  assert.equal(hasContactForm('<form id="login-form"><input type="email" name="email"><input type="password" name="password"></form>'), false);
+  assert.equal(hasContactForm('<form><input name="name"><input type="email" name="email"></form>'), true);
 });
 
 test('findContactPath finds Greek and English contact links', () => {
   assert.equal(findContactPath('<a href="/about">About</a><a href="/epikoinonia/">Επικοινωνία</a>', 'https://x.gr/'), '/epikoinonia/');
   assert.equal(findContactPath('<a href="https://other.com/contact">Contact</a>', 'https://x.gr/'), undefined);
+  // WordPress writes "&" as "&#038;".
+  for (const and of ['&', '&amp;', '&#038;', '&#38;', '&#x26;']) assert.equal(findContactPath(`<a href="/?page_id=12${and}lang=el">Contact</a>`, 'https://x.gr/'), '/?page_id=12&lang=el', and);
+  assert.equal(findContactPath('<a href="#contact">Contact</a><a href="/#contact">Contact</a>', 'https://x.gr/'), undefined, 'a place on the same page');
   assert.deepEqual(suggestJourneys('woocommerce', '/contact').map((j) => j.preset), ['website', 'woocommerce', 'contact-form']);
 });
 
@@ -647,7 +654,7 @@ test('the notice that a checkout now asks for a login reads the same in English,
     assert.ok(msg.telegramHtml.length > 0 && msg.emailHtml.includes('<br>'), lang);
     assert.doesNotMatch(buildMessage(run, 'login-started', lang).text, closing[lang], lang);
   }
-  const cutOff = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often a plugin that ends the page early, or a PHP error)';
+  const cutOff = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often an add-on that ends the page early, or a PHP error)';
   assert.match(localizeError(cutOff, 'el'), /^Η σελίδα του ταμείου κόβεται/);
   assert.match(localizeError(cutOff, 'es'), /^La página del proceso de compra se corta/);
 });

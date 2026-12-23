@@ -11,7 +11,7 @@ journeyguard run --site "My Shop" --no-alerts
 docker compose run --rm journeyguard run --site "My Shop" --no-alerts
 ```
 
-If the site has a contact-form journey, this run also sends its test message.
+If the site has a contact-form journey, this run also sends its test message; a `prestashop` journey with `createGuest: true` leaves one more test guest.
 `journeyguard check` is not a good test for these rules: it does not read
 `journeyguard.yml`, so it never sends your secret header, and it passes an IP
 rule only when it runs on the monitoring server itself.

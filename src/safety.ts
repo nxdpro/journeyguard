@@ -35,11 +35,14 @@ export interface PatternSet {
   ids: string[];
   classes: string[];
   text: string[];
+  /** Names of buttons that only open the payment step, whatever they are called ("Continue to Payment"). */
+  steps: string[];
 }
 
 /** Regex sources. Text patterns are matched against normalised labels: lowercase, no accents, ς→σ. */
 export const PATTERNS: PatternSet = {
-  ids: ['^place_order$', '^checkout-pay-button$', '^submit-order$', '^complete-order$', '^button-confirm$'],
+  // OpenCart writes an order into the shop when a payment method is saved: #button-payment-method, "Continue".
+  ids: ['^place_order$', '^checkout-pay-button$', '^submit-order$', '^complete-order$', '(^|-)button-confirm$', '^button-payment-method$', '^opc-pay-button$'],
   classes: ['wc-block-components-checkout-place-order-button', '(^|\\s)place-order(\\s|$)'],
   text: [
     '\\bplace (?:my |your |the )?order\\b',
@@ -58,16 +61,29 @@ export const PATTERNS: PatternSet = {
     'ολοκληρωση (?:τησ )?(?:παραγγελιασ|αγορασ|πληρωμησ)',
     'υποβολη (?:τησ )?παραγγελιασ',
     'επιβεβαιωση (?:τησ )?(?:παραγγελιασ|αγορασ|πληρωμησ)',
-    'καταχωρηση (?:τησ )?παραγγελιασ',
+    // Written both ways: "καταχώριση" is the correct one, "καταχώρηση" the usual one.
+    'καταχωρ[ηι]ση (?:τησ )?παραγγελιασ',
+    'τοποθετηση (?:τησ )?παραγγελιασ',
+    '(?:επιβεβαιωση|ολοκληρωση) (?:και |& )πληρωμη',
     'πληρωμη τωρα',
     'παραγγελια τωρα',
     'αποστολη (?:τησ )?παραγγελιασ',
+    '(?:επιβεβαιωστε|ολοκληρωστε|υποβαλετε|καταχωρ[ηι]στε) (?:την )?(?:παραγγελια|αγορα|πληρωμη)',
     '(?:συνεχεια|μεταβαση|προχωρηστε) (?:στην |σε |για )?πληρωμη',
-    'υποχρεωση πληρωμησ',
+    '(?:υποχρεωση|δεσμευση) πληρωμησ',
     '^πληρωμη$',
     '^πληρωστε(?:\\s|$)',
     '^πληρωμη\\s+(?:[€$£]|eur\\b)?\\s?\\d',
+    // Spanish. "Finalizar compra" and "Tramitar pedido" are left out: shops write them on the way to the checkout.
+    '\\b(?:realizar|confirmar|enviar|completar|hacer|efectuar) (?:el |la |mi |tu |su |un |una )?(?:pedido|orden|compra|pago)\\b',
+    '\\bconfirmar (?:y |& )?pagar\\b',
+    '\\bobligacion de pago\\b',
+    '\\bpagar ahora\\b',
+    '^pagar$',
+    '^pagar\\s+(?:[€$£]|eur\\b)?\\s?\\d',
   ],
+  // The delivery step of PrestaShop's checkout. Its order button has no name.
+  steps: ['^confirmDeliveryOption$'],
 };
 
 /** Lowercase, strip accents/diacritics, unify final sigma, collapse whitespace. */
@@ -90,7 +106,7 @@ export function classifyTarget(t: ClickTarget, P: PatternSet, norm: (s: string) 
   for (const src of P.classes) {
     if (test(src, t.className)) return `element .${t.className.trim().split(/\s+/)[0]}`;
   }
-  if (!t.submitCapable) return undefined;
+  if (!t.submitCapable || P.steps.some((src) => test(src, t.name))) return undefined;
   for (const raw of t.texts) {
     // The decisive words sit at the start of a button label; long labels add prices or legal text.
     const label = norm(raw).slice(0, 120);
@@ -229,10 +245,11 @@ export function guardScript(): string {
 
 /**
  * Network backstop: requests that complete an order or charge a card on common platforms.
- * Matched against "METHOD URL BODY" for every non-GET request while safe mode is on, so even a
- * button with an innocent label ("Continue") cannot place an order.
+ * Matched against "METHOD URL BODY" while safe mode is on, so even a button with an innocent label
+ * ("Continue") cannot place an order. GET requests only read, except where `get` says otherwise:
+ * PrestaShop and OpenCart place an order for a plain GET too, so opening a link is enough.
  */
-const ORDER_REQUESTS: { pattern: RegExp; label: string }[] = [
+const ORDER_REQUESTS: { pattern: RegExp; label: string; get?: boolean }[] = [
   { pattern: /[?&]wc-ajax=checkout\b/i, label: 'WooCommerce checkout' },
   { pattern: /\/wp-json\/wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
   { pattern: /[?&]rest_route=\/wc\/store(?:\/v\d+)?\/checkout\b/i, label: 'WooCommerce checkout' },
@@ -240,17 +257,28 @@ const ORDER_REQUESTS: { pattern: RegExp; label: string }[] = [
   { pattern: /SubmitForCompletion|SubmitForReceipt/, label: 'Shopify checkout' },
   { pattern: /\/checkouts\/[^?\s]*\/(?:processing|complete)\b/i, label: 'Shopify checkout' },
   { pattern: /[?&]route=checkout\/confirm/i, label: 'OpenCart checkout' },
-  { pattern: /[?&]route=extension\/(?:opencart\/)?payment\/[^&\s]*[./]confirm/i, label: 'OpenCart payment' },
-  { pattern: /\/module\/[^/\s]+\/validation\b|[?&]controller=validation\b/i, label: 'PrestaShop payment' },
+  // OpenCart places its orders with GET requests. In version 3 this one writes the order into the shop
+  // (in version 4 it is checkout/confirm.confirm, which the page also needs for the totals).
+  { pattern: /[?&]route=checkout\/confirm(?=[&#\s]|$)/i, label: 'OpenCart checkout', get: true },
+  // Version 4 writes the order right after this one.
+  { pattern: /[?&]route=checkout\/payment_method[./|]save\b/i, label: 'OpenCart checkout' },
+  // opencart/payment/cod.confirm, payment/cod/confirm, and the card gateways of version 3 that "send" or "process".
+  { pattern: /[?&]route=extension\/(?:[^/&\s]+\/)?payment\/[^&\s]*[./|](?:confirm|send|process)\b/i, label: 'OpenCart payment', get: true },
+  // The address itself, not one that only names it as the page to come back to (/login?back=...).
+  { pattern: /^\w+ [^?\s]*\/module\/[^/\s]+\/validation\b|[?&]controller=validation\b/i, label: 'PrestaShop payment', get: true },
+  // The one-page checkout of PrestaShop 9.2, and the payment module PrestaShop makes itself.
+  { pattern: /^\w+ [^?\s]*\/module\/ps_onepagecheckout\/opcsubmit\b|[?&]controller=opcsubmit\b/i, label: 'PrestaShop checkout', get: true },
+  { pattern: /^\w+ [^?\s]*\/module\/ps_checkout\/validate\b|[?&]module=ps_checkout&(?:[^\s#]*&)?controller=validate\b/i, label: 'PrestaShop payment', get: true },
   { pattern: /\/V1\/(?:guest-carts|carts)\/[^/\s]+\/payment-information\b/i, label: 'Magento order' },
   { pattern: /api\.stripe\.com\/v1\/payment_intents\/[^/\s]+\/confirm\b/i, label: 'Stripe payment' },
   { pattern: /paypal\.com\/v\d\/checkout\/orders\/[^/\s]+\/(?:capture|authorize)\b/i, label: 'PayPal payment' },
 ];
 
 export function orderRequestReason(method: string, url: string, body = ''): string | undefined {
-  if (/^(GET|HEAD|OPTIONS)$/i.test(method)) return undefined;
-  const subject = `${method} ${url} ${body.slice(0, 4_000)}`;
-  return ORDER_REQUESTS.find((r) => r.pattern.test(subject))?.label;
+  if (/^(HEAD|OPTIONS)$/i.test(method)) return undefined;
+  const reads = /^GET$/i.test(method);
+  const subject = `${method} ${url.replace(/%2F/gi, '/').replace(/%7C/gi, '|')} ${body.slice(0, 4_000)}`;
+  return ORDER_REQUESTS.find((r) => (!reads || r.get) && r.pattern.test(subject))?.label;
 }
 
 export class SafetyError extends Error {

@@ -175,6 +175,12 @@ async function firewallName(response: Response, page: Page): Promise<string | un
   return undefined;
 }
 
+/** The page each platform shows for a shop in maintenance mode: a finished page with the owner's text, not a crash. */
+const MAINTENANCE_PAGES: Record<string, string> = {
+  PrestaShop: '#layout-error .page-maintenance, #layout-error .page-content--maintenance',
+  OpenCart: '#common-maintenance',
+};
+
 export async function gotoUrl(ctx: StepContext, target: string, timeout: number): Promise<void> {
   await openPage(ctx, target, timeout);
 }
@@ -197,6 +203,11 @@ export async function openPage(ctx: StepContext, target: string, timeout: number
       throw new NotTestedError(
         `${firewall} blocked the monitor (HTTP ${status}) on ${url}. Allow-list the monitor's IP address, or a secret header set for this site under "headers".`,
       );
+    }
+    for (const [platform, selector] of status === 503 ? Object.entries(MAINTENANCE_PAGES) : []) {
+      if ((await ctx.page.locator(selector).count().catch(() => 0)) === 0) continue;
+      ctx.info.platform = platform;
+      throw new StepError(`The shop is in maintenance mode, so visitors only see a "back soon" page (HTTP 503 on ${url})`);
     }
     throw new StepError(`HTTP ${status} on ${url}`);
   }

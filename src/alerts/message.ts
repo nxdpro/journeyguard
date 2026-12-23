@@ -130,10 +130,11 @@ export function buildMessage(run: RunResult, kind: AlertKind, lang: Language, op
     // A shop that sells to logged-in customers only is not blocking the monitor: "let the monitor
     // through" would send its owner looking for a fault that is not there. The text says what was
     // checked and what cannot be, never that nothing is broken: behind the login nobody looked.
-    const loginOnly = run.hints.some((h) => h.id === 'login-required');
-    const title2 = `${loginOnly ? 'ℹ️' : '⚠️'} ${run.siteName}: ${t(lang, loginOnly ? 'untestedLogin' : 'untested').replace('{journey}', run.journeyName)}`;
-    const detail = loginOnly
-      ? t(lang, 'untestedLoginDetail')
+    // The same goes for a shop that hides its prices from visitors.
+    const wording = run.hints.some((h) => h.id === 'login-required') ? 'untestedLogin' : run.hints.some((h) => h.id === 'prices-hidden') ? 'untestedPrices' : undefined;
+    const title2 = `${wording ? 'ℹ️' : '⚠️'} ${run.siteName}: ${t(lang, wording ?? 'untested').replace('{journey}', run.journeyName)}`;
+    const detail = wording
+      ? t(lang, `${wording}Detail`)
       : [t(lang, 'untestedDetail'), why, hint ? `${hint.title}: ${hint.detail}` : ''].filter(Boolean).join('\n\n');
     return {
       kind,
