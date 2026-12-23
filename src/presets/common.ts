@@ -65,7 +65,14 @@ export function errorPageLabel(text: string, title = '', heading = '', html = ''
   return hit?.label;
 }
 
+/** WooCommerce's own "coming soon" page, in any language: its mark for page caches, and what the page is made of (some themes print no mark). */
+const COMING_SOON = '.wp-block-woocommerce-coming-soon, [data-block-name="woocommerce/coming-soon"], .woocommerce-coming-soon-classic';
+
 export async function assertNoErrorPage(ctx: StepContext): Promise<void> {
+  const marked = await ctx.page.locator('meta[name="woo-coming-soon-page"]').count().catch(() => 0);
+  if (marked > 0 || (await ctx.page.locator(COMING_SOON).first().isVisible().catch(() => false))) {
+    throw new StepError('The shop is in "coming soon" mode: visitors see an announcement instead of the page');
+  }
   const text = await pageText(ctx);
   const title = await ctx.page.title().catch(() => '');
   const heading = await ctx.page.locator('h1').first().innerText({ timeout: 1_000 }).catch(() => '');
@@ -93,16 +100,20 @@ export function recordLoadTime(key: string): Step {
   };
 }
 
-/** Flags broken first-party CSS/JS that silently breaks buttons and layouts. */
+/** Flags broken CSS/JS of the site that silently breaks buttons and layouts. */
 export function noBrokenAssets(): Step {
   return {
     name: 'Scripts and styles load',
     optional: true,
     custom: async (ctx) => {
       const origin = new URL(ctx.baseUrl).origin;
-      const broken = ctx
-        .failedRequests()
-        .filter((r) => (r.resourceType === 'script' || r.resourceType === 'stylesheet') && r.url.startsWith(origin));
+      const files = ctx.failedRequests().filter((r) => r.resourceType === 'script' || r.resourceType === 'stylesheet');
+      // A lost file of somebody else is a tracker or a widget, also when that company runs WordPress too.
+      // The site's own files can come from another address as well (a CDN, or the address of an old
+      // copy): then many are lost at once, and styles are among them.
+      const lostFrom = (address: string) => files.filter((r) => new URL(r.url).origin === address);
+      const isOwn = (address: string) => address === origin || (lostFrom(address).length >= 3 && lostFrom(address).some((r) => r.resourceType === 'stylesheet'));
+      const broken = files.filter((r) => isOwn(new URL(r.url).origin));
       if (broken.length) {
         throw new StepError(`${broken.length} script/style file(s) failed to load, e.g. ${broken[0]!.url} (${broken[0]!.status ?? broken[0]!.failure})`);
       }
@@ -238,6 +249,21 @@ function tickInPage(els: Element[], wanted: string): 'none' | 'done' | 'refused'
   }
   for (const box of chosen) if (!box.checked) box.click();
   return chosen.length && chosen.every((e) => e.checked) ? 'done' : 'refused';
+}
+
+/**
+ * Chooses a radio button or ticks a box from inside the page: many themes hide the real one and draw their
+ * own, and a click on its place would hit whatever lies on top (a pop-up, a panel that still slides open).
+ * What covers the page is dealt with by the click on the button that follows.
+ */
+export async function tick(ctx: StepContext, box: Locator): Promise<void> {
+  await box.evaluate(
+    (e) => {
+      if (!(e as HTMLInputElement).checked) (e as HTMLInputElement).click();
+    },
+    undefined,
+    { timeout: ctx.timeoutMs },
+  );
 }
 
 /** Some shops lock a list while they fetch what belongs into it. */

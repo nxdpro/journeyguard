@@ -1,4 +1,4 @@
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 
 /**
  * Cookie-consent banners and newsletter pop-ups cover "add to cart" and "send" on many shops. A
@@ -65,6 +65,54 @@ function findDismissible(selectors: string[]): string | null {
     if (button) return mark(button, `cookie banner: ${plain((button as HTMLElement).innerText).slice(0, 40)}`);
   }
   return null;
+}
+
+/**
+ * Finds a way to close whatever lies on top of a control: an X or a "close" / "no thanks" button in
+ * the pop-up itself. Never a button that agrees to something, never a link that leads elsewhere, and
+ * never the X that takes a product out of the cart: a basket that slides over the page has one per line.
+ */
+function findCloseButton(target: Element): boolean {
+  const box = target.getBoundingClientRect();
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (!top || target.contains(top) || top.contains(target)) return false;
+  let layer: Element = top;
+  for (let el: Element | null = top; el && el !== document.body && !el.contains(target); el = el.parentElement) layer = el;
+  document.querySelectorAll('[data-journeyguard-dismiss]').forEach((el) => el.removeAttribute('data-journeyguard-dismiss'));
+  const plain = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ς/g, 'σ').replace(/\s+/g, ' ').trim();
+  const CLOSE = /^(?:x|×|✕|✖|✗|close(?: (?:this )?(?:popup|pop-up|dialog|window|modal))?|dismiss|no,? thanks|not now|κλεισιμο|οχι,? ευχαριστω|οχι τωρα|cerrar|no,? gracias|ahora no)$/;
+  for (const el of [layer, ...Array.from(layer.querySelectorAll('*'))]) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const href = el.closest('a')?.getAttribute('href');
+    if (href && !/^(?:#|javascript:)/i.test(href)) continue;
+    // What a control calls itself comes before the sign drawn on it.
+    const names = [el.getAttribute('aria-label'), el.getAttribute('title')].map(plain).filter(Boolean);
+    const text = plain((el as HTMLElement).innerText);
+    if (!(names.length ? names.every((n) => CLOSE.test(n)) : CLOSE.test(text))) continue;
+    // A bare X says nothing about what it closes: inside a basket, or next to other words, it may remove a line.
+    if (!names.length && /^[x×✕✖✗]$/.test(text)) {
+      const control = el.closest('button, a, [role=button]') ?? el;
+      const around: string[] = [];
+      for (let up: Element | null = control; up && layer.contains(up); up = up.parentElement) around.push(`${up.id} ${up.getAttribute('class') ?? ''} ${up.getAttribute('aria-label') ?? ''}`);
+      if (/cart|basket|item|product|remove|delete/i.test(around.join(' '))) continue;
+      if (Array.from(control.parentElement?.childNodes ?? []).some((n) => n.nodeType === 3 && plain(n.textContent) !== '')) continue;
+    }
+    el.setAttribute('data-journeyguard-dismiss', '');
+    return true;
+  }
+  return false;
+}
+
+/** Tries to close a pop-up nobody told JourneyGuard about, the way a visitor would: its X, then the Escape key. */
+export async function closeWhatCovers(page: Page, target: Locator): Promise<void> {
+  if (await target.evaluate(findCloseButton, undefined, { timeout: 2_000 }).catch(() => false)) {
+    await page.locator('[data-journeyguard-dismiss]').first().click({ timeout: 2_000 }).catch(() => undefined);
+  } else {
+    await page.keyboard.press('Escape').catch(() => undefined);
+  }
+  // Pop-ups fade out.
+  await page.waitForTimeout(600);
 }
 
 /** Closes consent banners and pop-ups that are on screen now. Never throws; returns what it closed. */

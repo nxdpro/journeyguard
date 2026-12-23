@@ -27,13 +27,19 @@ describe('a broken checkout is never taken for a login requirement', () => {
   // The server stopped while it was building the page and its last output is plain text where the
   // form belongs: in the browser that is the shape of the bare "log in first" sentence.
   const cutOff = ['acct-cut-off-text', 'cut-off-text-no-params'];
+  // What the page itself tells about the fault is said; the rest is a form that did not appear.
+  const expected: Record<string, RegExp> = {
+    wiped: /there is no checkout on that page/,
+    'wiped-no-params': /there is no checkout on that page/,
+    'acct-cart-error': /Checkout refuses the cart/,
+  };
   for (const shape of [...broken, ...fatal, ...cutOff]) {
     test(`a checkout page with neither a form nor a login requirement (${shape}) still fails`, async () => {
       const [run] = await runWith('none', [{ preset: 'woocommerce', options: { checkoutPath: `/login-checkout/${shape}/` } }], { timeout: '2s' });
       assert.equal(run!.status, 'failed', JSON.stringify(run!.stages, null, 2));
       assert.equal(run!.failedStage, 'Checkout');
       assert.notEqual(run!.inconclusive, true);
-      assert.match(run!.stages.find((s) => s.name === 'Checkout')!.error!, cutOff.includes(shape) ? /cut off where the checkout form belongs/ : fatal.includes(shape) ? /Page shows an error: PHP fatal error/ : /Element not visible/);
+      assert.match(run!.stages.find((s) => s.name === 'Checkout')!.error!, cutOff.includes(shape) ? /cut off where the checkout form belongs/ : fatal.includes(shape) ? /Page shows an error: PHP fatal error/ : expected[shape] ?? /Element not visible/);
       assert.equal(run!.info.loginRequired, undefined);
       assert.ok(!run!.hints.some((h) => h.id === 'login-required'));
     });

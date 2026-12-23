@@ -281,6 +281,15 @@ export function orderRequestReason(method: string, url: string, body = ''): stri
   return ORDER_REQUESTS.find((r) => (!reads || r.get) && r.pattern.test(subject))?.label;
 }
 
+/**
+ * The block checkout updates its own draft and totals through the address that also takes orders: a few
+ * seconds after it opens, and whenever the payment method changes. WooCommerce tells the two apart by
+ * the method (PUT, sent as a POST that says so in a header); only a plain POST places an order.
+ */
+export function isCheckoutUpdate(method: string, url: string, override = ''): boolean {
+  return /\/wc\/store(?:\/v\d+)?\/checkout(?:[?&]|$)/i.test(url) && /^(?:PUT|PATCH)$/i.test(method === 'POST' ? override : method);
+}
+
 export class SafetyError extends Error {
   constructor(what: string) {
     super(

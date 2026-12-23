@@ -6,7 +6,7 @@ Presets are ready-made journeys that discover what they need (products, cart and
 
 | Stage | Checks |
 |---|---|
-| Homepage | Loads with status < 400; no WordPress critical error, database error, maintenance mode, PHP fatal error or gateway error page; records load time; flags first-party scripts/styles that fail to load |
+| Homepage | Loads with status < 400; no WordPress critical error, database error, maintenance mode, WooCommerce "coming soon" page, PHP fatal error or gateway error page; records load time; flags scripts/styles of the site that fail to load, also when the page asks for many of them at another address (an old copy after a move). A single lost file of another company, such as a review widget, is left alone |
 | Key pages | Each path you list in `pages` opens without an error page (none by default) |
 | SSL certificate | Valid for at least `sslMinDays` days; warns under 30 days |
 
@@ -17,10 +17,10 @@ Options: `pages` (paths to check, e.g. `[/about/, /contact/]`; default none), `s
 | Stage | Checks |
 |---|---|
 | Website | Homepage loads without an error page |
-| Products | Picks an in-stock, purchasable product with a price from the Store API (`/wp-json/wc/store/v1/products`), preferring simple products, falling back to the first product on the shop page; the product page shows an add-to-cart button |
-| Add to cart | Chooses product options when needed, clicks add to cart, confirms the cart really contains it (Store API, or the theme's success notice), opens the cart page and sees the item |
-| Checkout | Opens checkout and detects the classic "your cart is empty" bounce caused by caching; the checkout form and billing email field are visible |
-| Payment | At least one payment method is offered; records the methods and providers detected (Stripe, PayPal, Viva, JCC, Everypay, Cardlink, Nexi, Piraeus, Eurobank/Worldline, IRIS, Revolut, Klarna…); the place-order button is present but **not clicked**. A free order (total €0) needs no payment, so this stage is then *not tested* |
+| Products | Picks an in-stock, purchasable product with a price from the Store API (`/wp-json/wc/store/v1/products`), preferring simple products, falling back to the products on the shop page, where sold-out ones are passed over; the product page shows an add-to-cart button. Products that visitors may not buy (a wholesale catalogue, "log in to see prices") are *not tested*: JourneyGuard recognises them by a price without a way to buy, by the shop's own words in the place of the price, or by a link to the login page in the place of the button. Products that simply have no price are a failure, and so is a product page that has lost its button. When the price is there, the button is not, and the product carries a link to log in, both are possible: that is *not tested*, with the hint *The add-to-cart button is not there: please check now* |
+| Add to cart | Chooses product options when needed, clicks add to cart, confirms the cart really contains it (Store API, or the theme's success notice), opens the cart page and sees the item. A shop that leads straight to the checkout, from the button or from the cart page, has no cart page to look at, so that part is passed over. When a product needs a text or a choice from the customer, or the shop refuses it, up to two more products are tried; if they all ask for input, the stage is *not tested* and asks for a `productUrl`. A crash after the click, or a button that does nothing at all, is a failure whatever fields the product has. Requests that the page makes by itself again and again ("12 people are looking at this") do not count as a reaction. A notice that was on the page before the click ("we are on holiday", a countdown) is not taken for a refusal |
+| Checkout | Opens checkout and detects the classic "your cart is empty" bounce caused by caching; the checkout form and billing email field are visible and not covered by a pop-up that opened in the meantime; the block checkout can reach the shop's REST API, without which nobody can order; the shop offers a delivery option (see [Delivery](#delivery)) |
+| Payment | At least one payment method is offered; records the methods and providers detected (Stripe, PayPal, Viva, JCC, Everypay, Cardlink, Nexi, Piraeus, Eurobank/Worldline, IRIS, Revolut, Klarna…); the place-order button is present but **not clicked**, and the classic checkout does not keep it locked because its request for the total (`wc-ajax=update_order_review`) fails; a slow answer is waited for. In a checkout of several steps (see [below](#checkouts-in-several-steps)) all this is read from the page. A free order (total €0) needs no payment, so this stage is then *not tested* |
 | Place order | Always *not tested*: JourneyGuard never submits orders |
 
 Options:
@@ -29,13 +29,36 @@ Options:
 |---|---|---|
 | `productUrl` | auto | You want to test a specific, always-available product |
 | `shopPath` | `/shop/` | Your shop page has another slug and the Store API is disabled |
-| `cartPath` | auto (`/cart/`) | Your cart page has a translated slug, e.g. `/kalathi/` |
-| `checkoutPath` | auto (`/checkout/`) | e.g. `/tameio/` |
+| `cartPath` | auto | The cart page is not found by itself (translated addresses such as `/kalathi/` normally are) |
+| `checkoutPath` | auto | The same for the checkout, e.g. `/tameio/`. JourneyGuard otherwise follows the button on the cart page, as customers do |
+| `deliverTo` | – | An address you deliver to: country code and postcode, e.g. `"CY 3035"`, with the region where WooCommerce uses one, e.g. `"ES:M 28013"`. No delivery option there is then a failure |
 | `payment` | `true` | Set `false` to skip the payment stage |
 | `expectPayments` | – | Methods that must stay on offer, e.g. `[Viva, Αντικαταβολή]`. Matched against the method names and detected providers, ignoring case and accents. On the classic checkout the labels of the fields inside a method ("Card number") count too, so an entry that is the method's own name is the safest. If one is missing the stage fails and you get a failure alert. Without it, the stage only fails when *no* method is offered, and a method that disappears is told by a notice (`paymentMemory`) |
 | `paymentMemory` | `true` | Set `false` if you do not want a notice when a payment method disappears, see [below](#when-a-payment-method-disappears) |
 
 Works with classic and block-based cart/checkout. Products whose options load on demand (very large variable products) cannot reveal which combination is in stock; the journey reports *not tested* and asks for a `productUrl` instead of raising a false alarm.
+
+#### Delivery
+
+When the shop offers no delivery option at all, the checkout looks normal but no order can be completed. JourneyGuard reads the delivery options of its cart from the Store API. If there are none, it asks again with an ordinary address in the country the shop shows (Nicosia, Athens or Madrid), because many shops only quote delivery once they know the postcode. The addresses are used for this one visit's cart only.
+
+- **Without `deliverTo`**, no option in any of these three cities is reported as *not tested*, after everything else including the payment methods was checked, with the hint *The shop offers no delivery: please check now*. It is not reported as a failure, because a shop that delivers to a few postcodes only looks exactly the same from outside. A *not tested* result sends no failure alert, only one reminder after a day.
+- **With `deliverTo`**, no option for that address is a failure at Checkout, and you get a failure alert. Set it if you want to hear quickly about a lost shipping zone.
+- **The country may be a guess.** Some shops start with no country, or guess it from where the visitor is, and a monitor often runs in another country than the customers. So a shop that delivers to Nicosia, Athens or Madrid, but not in the country it chose for this visit, is not reported, and neither is a shop that chose any other country. The run then passes and carries the note *Delivery not checked: no delivery option for DE …*, in the dashboard, the report and the output of `run`. If that country is your own, look at your shipping zones now, and set `deliverTo` so that a loss of delivery raises an alert. Shops outside Cyprus, Greece and Spain need `deliverTo` for this.
+- Shops that hide delivery until the address is complete, and shops whose Store API is closed, are not judged.
+
+#### Checkouts in several steps
+
+Plugins such as Fluid Checkout or Multi-Step Checkout split the classic checkout into steps. All steps are in the page, and one is shown at a time. JourneyGuard recognises this by a visible step of the same kind next to the hidden one, and reads the payment methods and the order button from the page. The methods it reads there are [remembered](#when-a-payment-method-disappears) as in any other checkout. It does not fill in the form or press "next", so the run carries the note *Checkout in several steps: the later steps were read from the page, not opened*: a "next" button that does nothing is not noticed. Make a test purchase by hand from time to time.
+
+If the payment methods are in the page, hidden, and there are no such steps, the Payment stage is *not tested* with the hint *The payment methods are hidden: please check now*. A payment part that is missing, or hidden and empty, is a failure.
+
+#### Rules of the shop that are not faults
+
+- **A cart the shop does not accept**, such as a minimum order: when the classic checkout shows "there are some issues with the items in your cart" instead of its form, the Checkout stage is *not tested* and quotes the shop's own reason, with a hint of the level *warning*: the same page also appears when something is broken ("the delivery service does not answer"), so read the reason. For a rule of yours, set `productUrl` to a product that can be bought on its own. If the shop gives no reason, it is a failure.
+- **Pop-ups**: common ones are closed, and unknown ones by their X or the Escape key. An X that may take a product out of the cart is never clicked, so a basket that slides over the checkout counts as a pop-up. If one stays on top of the add-to-cart button or the checkout form, the stage is *not tested* with the hint *A banner or pop-up is in the way*: JourneyGuard cannot know whether customers can close it, so open the page on a phone and look. A pop-up that opens later than three seconds after the checkout page is not seen. Every preset closes pop-ups in this way when they cover something it has to click; only this one also looks whether the checkout form is covered.
+
+#### Shops that require login
 
 Shops that require login before checkout (guest checkout off and no account creation at checkout, common for wholesale and members-only shops) show a guest a login prompt where the checkout form would be. JourneyGuard visits as a guest and never logs in, so the Checkout and Payment stages are then *not tested*, with a hint that says why. The website, the products and the cart are still checked on every run, and a fault there is alerted and its repair reported as on any other shop. The login requirement itself is never reported as a failure; after a day you get one reminder that the journey is only checked up to the login, so make a test purchase by hand from time to time. If the login page itself breaks (an error page, a page that is cut off), that is a failure alert, and its return is reported as "the checkout page loads again and asks customers to log in" (not as "working again": JourneyGuard cannot test beyond the login). A slow page is a warning, never a failure, and does not hold that message back. A checkout that only *offers* a login next to its form is checked in full, also on shops that create the account at checkout.
 
@@ -66,8 +89,9 @@ Most shops keep cash on delivery or a bank transfer on offer, so a card gateway 
 
 What is compared, and what is not:
 
-- Only checks whose Payment stage worked count. A check that failed, was *not tested* or could not read the list teaches JourneyGuard nothing.
+- Only checks whose Payment stage worked count. A check that failed, was *not tested* (hidden payment methods, no delivery option, a firewall) or could not read the list teaches JourneyGuard nothing.
 - Shops can offer some methods for some products only, so only checks with the same product in the cart are compared. When JourneyGuard picks another product (the usual one is sold out), it starts learning again without a word, and a method that disappears at that very moment is not noticed. A method that was already found missing is not forgotten: if its notice could not be sent yet, it is sent with the next product, unless the method is offered there. Set `productUrl` to keep the product the same.
+- The address counts like the product: shops can offer cash on delivery in one country only. When you set or change `deliverTo`, JourneyGuard starts learning again without a word.
 - A method that returns with another technical id and the same name is the same method: you replaced the gateway plugin, and customers see no difference.
 - Express buttons (Apple Pay, Google Pay) above the form are not in the list of methods and are not remembered.
 - When all methods disappear at once, the Payment stage fails and you get a failure alert.
@@ -235,7 +259,8 @@ Recognised plugins: Contact Form 7, WPForms, Gravity Forms, Elementor Forms, Flu
 What is *not* an outage, and is reported as *not tested* with a hint instead:
 
 - anti-spam or anti-robot answers such as Akismet's spam status, *"reCAPTCHA verification failed"* or *"Επιβεβαιώστε ότι δεν είστε ρομπότ"*: allow-list the monitor's IP address in the anti-spam settings (or use `submit: false`), and send one message by hand to be sure real visitors get through;
-- input errors (*"This field is required"*): tell JourneyGuard what to type with `fields`.
+- input errors (*"This field is required"*): tell JourneyGuard what to type with `fields`;
+- a pop-up on top of the form that JourneyGuard could not close.
 
 Options:
 
@@ -332,4 +357,4 @@ The preset runs every **24 hours** by default because each run sends a real mess
 
 ## Writing a new preset
 
-Presets live in [`src/presets`](../src/presets). A preset is a function that returns named stages made of steps; steps can be regular YAML steps or `custom` functions with access to the Playwright page. Add a break mode to the demo shop and an end-to-end test for every failure you detect. A Magento preset is especially welcome. [`lab/prestashop`](../lab/prestashop) and [`lab/opencart`](../lab/opencart) show how to build a real shop to test against.
+Presets live in [`src/presets`](../src/presets). A preset is a function that returns named stages made of steps; steps can be regular YAML steps or `custom` functions with access to the Playwright page. Add a break mode to the demo shop and an end-to-end test for every failure you detect. A Magento preset is especially welcome. [`lab/woocommerce`](../lab/woocommerce), [`lab/prestashop`](../lab/prestashop) and [`lab/opencart`](../lab/opencart) show how to build a real shop to test against.

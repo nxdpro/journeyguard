@@ -289,7 +289,7 @@ export interface PaymentMethod {
 
 /** The payment methods a customer could choose from in one check. */
 export interface PaymentSnapshot {
-  /** The path of the product that was in the cart, with its query string. */
+  /** The path of the product that was in the cart, with its query string, and the address of the option deliverTo. */
   cart: string;
   methods: PaymentMethod[];
   /** Ids of the methods whose absence fails the check, because an entry of `expectPayments` names only them. */

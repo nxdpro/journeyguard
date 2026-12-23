@@ -5,7 +5,7 @@ import { ConfigError, loadConfig, normalizeConfig } from '../src/config.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isDangerousTarget, normalizeLabel, orderRequestReason, type ClickTarget } from '../src/safety.js';
+import { isDangerousTarget, normalizeLabel, isCheckoutUpdate, orderRequestReason, type ClickTarget } from '../src/safety.js';
 import { detectFromHtml, findContactPath, hasContactForm, suggestJourneys } from '../src/detect.js';
 import { errorPageLabel } from '../src/presets/common.js';
 import { localizeError } from '../src/i18n.js';
@@ -657,4 +657,17 @@ test('the notice that a checkout now asks for a login reads the same in English,
   const cutOff = 'The checkout page is cut off where the checkout form belongs: the server stopped before it finished the page (often an add-on that ends the page early, or a PHP error)';
   assert.match(localizeError(cutOff, 'el'), /^Η σελίδα του ταμείου κόβεται/);
   assert.match(localizeError(cutOff, 'es'), /^La página del proceso de compra se corta/);
+});
+
+test("safe mode: the block checkout's own updates are told apart from an order", () => {
+  const url = 'https://s.example/wp-json/wc/store/v1/checkout';
+  assert.equal(isCheckoutUpdate('POST', `${url}?__experimental_calc_totals=true&_locale=site`, 'PUT'), true);
+  assert.equal(isCheckoutUpdate('PUT', url), true);
+  assert.equal(isCheckoutUpdate('POST', 'https://s.example/index.php?rest_route=/wc/store/v1/checkout', 'PUT'), true);
+  // A plain POST places the order, whatever else the address says.
+  assert.equal(isCheckoutUpdate('POST', url), false);
+  assert.equal(isCheckoutUpdate('POST', `${url}?__experimental_calc_totals=true`), false);
+  assert.equal(isCheckoutUpdate('POST', 'https://s.example/?wc-ajax=checkout', 'PUT'), false);
+  // Both are stopped: an update would leave a draft order in the shop.
+  assert.equal(orderRequestReason('POST', `${url}?__experimental_calc_totals=true`), 'WooCommerce checkout');
 });

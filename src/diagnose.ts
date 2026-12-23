@@ -19,7 +19,260 @@ interface Rule {
 const has = (re: RegExp) => (_run: RunResult, haystack: string) => re.test(haystack);
 const failedReq = (run: RunResult, re: RegExp) => (run.evidence?.failedRequests ?? []).some((r) => re.test(r.url));
 
+/** The "not found" page of the web server (Apache, nginx, LiteSpeed): the request never reached the website's software. */
+const serverNotFound = (run: RunResult) =>
+  /^(?:404 )?Not Found\s+(?:The requested URL was not found on this server|nginx|The resource requested could not be found on this server)|^404 Not Found\s+(?:nginx|openresty)/i.test(
+    (run.evidence?.textSample ?? '').trim(),
+  );
+/** Styles or scripts that failed because their address, another one than the site's, does not open. */
+const foreignFiles = (run: RunResult, haystack: string) => {
+  const url = /script\/style file\(s\) failed to load, e\.g\. (\S+) \((?:net::)?ERR_(?:NAME_NOT_RESOLVED|CONNECTION|ADDRESS)/.exec(haystack)?.[1];
+  return url !== undefined && URL.canParse(url) && URL.canParse(run.siteUrl) && new URL(url).host !== new URL(run.siteUrl).host;
+};
+
 const RULES: Rule[] = [
+  {
+    id: 'wrong-address',
+    severity: 'critical',
+    test: (run, h) => /sends visitors to another address/.test(h) || foreignFiles(run, h),
+    title: { en: 'The site points visitors to another address', el: 'Η ιστοσελίδα στέλνει τους επισκέπτες σε άλλη διεύθυνση', es: 'El sitio envía a los visitantes a otra dirección' },
+    detail: {
+      en: 'Links, styles or scripts of the site use an address that does not open (it is named in the message above), often the address of an old or test copy after a move. The domain you monitor is not the problem. In WordPress, compare the two addresses under Settings › General with the real address of the site and correct them.',
+      el: 'Σύνδεσμοι, στυλ ή scripts της ιστοσελίδας χρησιμοποιούν μια διεύθυνση που δεν ανοίγει (φαίνεται στο μήνυμα παραπάνω), συχνά τη διεύθυνση παλιού ή δοκιμαστικού αντιγράφου μετά από μεταφορά. Το πρόβλημα δεν είναι στο domain που παρακολουθείτε. Στο WordPress, συγκρίνετε τις δύο διευθύνσεις στις Ρυθμίσεις › Γενικά με την πραγματική διεύθυνση της ιστοσελίδας και διορθώστε τις.',
+      es: 'Los enlaces, estilos o scripts del sitio usan una dirección que no se abre (aparece en el mensaje de arriba), a menudo la de una copia antigua o de pruebas tras un traslado. El dominio que supervisas no es el problema. En WordPress, compara las dos direcciones de Ajustes › Generales con la dirección real del sitio y corrígelas.',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'Links, styles or scripts of the shop use an address that does not open (it is named in the message above), often the address of an old or test copy after a move. The domain you monitor is not the problem. Correct the domain in the back office, under Shop Parameters › Traffic & SEO › "Set shop URL".',
+          el: 'Σύνδεσμοι, στυλ ή scripts του καταστήματος χρησιμοποιούν μια διεύθυνση που δεν ανοίγει (φαίνεται στο μήνυμα παραπάνω), συχνά τη διεύθυνση παλιού ή δοκιμαστικού αντιγράφου μετά από μεταφορά. Το πρόβλημα δεν είναι στο domain που παρακολουθείτε. Διορθώστε το domain στο διαχειριστικό: Παράμετροι Καταστήματος › Κίνηση & SEO, στην ενότητα με τη διεύθυνση URL του καταστήματος.',
+          es: 'Los enlaces, estilos o scripts de la tienda usan una dirección que no se abre (aparece en el mensaje de arriba), a menudo la de una copia antigua o de pruebas tras un traslado. El dominio que supervisas no es el problema. Corrige el dominio en el back office: Parámetros de la tienda › Tráfico y SEO, en el apartado con la dirección URL de la tienda.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'Links, styles or scripts of the shop use an address that does not open (it is named in the message above), often the address of an old or test copy after a move. The domain you monitor is not the problem. OpenCart keeps its own address in the file config.php (HTTP_SERVER, and HTTPS_SERVER in version 3): ask whoever moved the shop to correct it there, and in config.php of the admin folder.',
+          el: 'Σύνδεσμοι, στυλ ή scripts του καταστήματος χρησιμοποιούν μια διεύθυνση που δεν ανοίγει (φαίνεται στο μήνυμα παραπάνω), συχνά τη διεύθυνση παλιού ή δοκιμαστικού αντιγράφου μετά από μεταφορά. Το πρόβλημα δεν είναι στο domain που παρακολουθείτε. Το OpenCart κρατά τη διεύθυνσή του στο αρχείο config.php (HTTP_SERVER, και HTTPS_SERVER στην έκδοση 3): ζητήστε από όποιον έκανε τη μεταφορά να τη διορθώσει εκεί, και στο config.php του φακέλου διαχείρισης.',
+          es: 'Los enlaces, estilos o scripts de la tienda usan una dirección que no se abre (aparece en el mensaje de arriba), a menudo la de una copia antigua o de pruebas tras un traslado. El dominio que supervisas no es el problema. OpenCart guarda su propia dirección en el archivo config.php (HTTP_SERVER, y HTTPS_SERVER en la versión 3): pide a quien trasladó la tienda que la corrija ahí y en el config.php de la carpeta de administración.',
+        },
+      },
+      Shopify: {
+        detail: {
+          en: 'Links, styles or scripts of the shop use an address that does not open (it is named in the message above), often the address of an old or test copy after a move. The domain you monitor is not the problem. In Shopify, look at Settings › Domains: the primary domain must be one that opens.',
+          el: 'Σύνδεσμοι, στυλ ή scripts του καταστήματος χρησιμοποιούν μια διεύθυνση που δεν ανοίγει (φαίνεται στο μήνυμα παραπάνω), συχνά τη διεύθυνση παλιού ή δοκιμαστικού αντιγράφου μετά από μεταφορά. Το πρόβλημα δεν είναι στο domain που παρακολουθείτε. Στο Shopify, δείτε Settings › Domains: το κύριο domain (primary) πρέπει να είναι ένα που ανοίγει.',
+          es: 'Los enlaces, estilos o scripts de la tienda usan una dirección que no se abre (aparece en el mensaje de arriba), a menudo la de una copia antigua o de pruebas tras un traslado. El dominio que supervisas no es el problema. En Shopify, mira Settings › Domains: el dominio principal (primary) debe ser uno que se abra.',
+        },
+      },
+    },
+  },
+  {
+    id: 'redirect-loop',
+    severity: 'critical',
+    test: has(/ERR_TOO_MANY_REDIRECTS/),
+    title: { en: 'The page redirects in circles', el: 'Η σελίδα ανακατευθύνει σε κύκλο', es: 'La página redirige en círculos' },
+    detail: {
+      en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually "force HTTPS" set twice (in .htaccess or an add-on of the site, and at the hosting company or Cloudflare), or redirect rules about "www" or the slash at the end of addresses. Undo the last change to .htaccess, the add-on for redirects or the HTTPS setting.',
+      el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως η «υποχρεωτική χρήση HTTPS» έχει οριστεί δύο φορές (στο .htaccess ή σε πρόσθετο της ιστοσελίδας, και στην εταιρεία φιλοξενίας ή στο Cloudflare), ή υπάρχουν κανόνες ανακατεύθυνσης για το «www» ή την κάθετο στο τέλος των διευθύνσεων. Αναιρέστε την τελευταία αλλαγή στο .htaccess, στο πρόσθετο για ανακατευθύνσεις ή στη ρύθμιση HTTPS.',
+      es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente «forzar HTTPS» está activado dos veces (en .htaccess o un complemento del sitio, y en el alojamiento o Cloudflare), o hay reglas de redirección sobre «www» o la barra final de las direcciones. Deshaz el último cambio en .htaccess, en el complemento de redirecciones o en el ajuste de HTTPS.',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually the shop\'s SSL setting (Shop Parameters › General) and "force HTTPS" at the hosting company or Cloudflare, or a shop address with "www" under Traffic & SEO and a rule without it in .htaccess. Undo the last change to one of them or to a redirect module.',
+          el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως η ρύθμιση SSL του καταστήματος (Παράμετροι Καταστήματος › Γενικά) και η «υποχρεωτική χρήση HTTPS» στην εταιρεία φιλοξενίας ή στο Cloudflare, ή μια διεύθυνση καταστήματος με «www» στο Κίνηση & SEO και ένας κανόνας χωρίς αυτό στο .htaccess. Αναιρέστε την τελευταία αλλαγή σε κάποιο από αυτά ή σε πρόσθετο (module) ανακατευθύνσεων.',
+          es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente el ajuste SSL de la tienda (Parámetros de la tienda › Configuración) y «forzar HTTPS» en el alojamiento o Cloudflare, o una dirección de la tienda con «www» en Tráfico y SEO y una regla sin ella en .htaccess. Deshaz el último cambio en uno de ellos o en un módulo de redirecciones.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually "force HTTPS" set in .htaccess and again at the hosting company or Cloudflare, or an address with "www" in config.php and a rule without it in .htaccess. Undo the last change to one of them or to an SEO or redirect extension.',
+          el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως η «υποχρεωτική χρήση HTTPS» έχει οριστεί στο .htaccess και ξανά στην εταιρεία φιλοξενίας ή στο Cloudflare, ή υπάρχει διεύθυνση με «www» στο config.php και κανόνας χωρίς αυτό στο .htaccess. Αναιρέστε την τελευταία αλλαγή σε κάποιο από αυτά ή σε επέκταση (extension) για SEO ή ανακατευθύνσεις.',
+          es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente «forzar HTTPS» está activado en .htaccess y otra vez en el alojamiento o Cloudflare, o hay una dirección con «www» en config.php y una regla sin ella en .htaccess. Deshaz el último cambio en uno de ellos o en una extensión de SEO o de redirecciones.',
+        },
+      },
+      Shopify: {
+        detail: {
+          en: 'Every visitor gets a browser error instead of the page. Two rules contradict each other: usually a proxy such as Cloudflare in front of the shop and Shopify\'s own domain settings (Settings › Domains), or two redirects that point to each other (Online Store › Navigation › URL Redirects). Undo the last change to one of them.',
+          el: 'Κάθε επισκέπτης βλέπει σφάλμα του browser αντί για τη σελίδα. Δύο κανόνες συγκρούονται: συνήθως ένας proxy όπως το Cloudflare μπροστά από το κατάστημα και οι ρυθμίσεις domain του Shopify (Settings › Domains), ή δύο ανακατευθύνσεις που δείχνουν η μία στην άλλη (Online Store › Navigation › URL Redirects). Αναιρέστε την τελευταία αλλαγή σε κάποιο από αυτά.',
+          es: 'Todos los visitantes ven un error del navegador en lugar de la página. Dos reglas se contradicen: normalmente un proxy como Cloudflare delante de la tienda y los ajustes de dominio de Shopify (Settings › Domains), o dos redirecciones que apuntan la una a la otra (Online Store › Navigation › URL Redirects). Deshaz el último cambio en uno de ellos.',
+        },
+      },
+    },
+  },
+  {
+    id: 'coming-soon',
+    severity: 'critical',
+    test: has(/"coming soon" mode/),
+    title: { en: 'The shop is in "coming soon" mode', el: 'Το κατάστημα είναι σε λειτουργία «Έρχεται σύντομα»', es: 'La tienda está en modo «Próximamente»' },
+    detail: {
+      en: 'Visitors see WooCommerce\'s announcement page and cannot buy; you do not notice it while you are logged in. To open the shop: WooCommerce › Settings › Site visibility › Live.',
+      el: 'Οι επισκέπτες βλέπουν τη σελίδα αναμονής του WooCommerce και δεν μπορούν να αγοράσουν· όσο είστε συνδεδεμένοι δεν το παρατηρείτε. Για να ανοίξει το κατάστημα: WooCommerce › Ρυθμίσεις › Ορατότητα ιστότοπου › Ζωντανά (Live).',
+      es: 'Los visitantes ven la página de espera de WooCommerce y no pueden comprar; tú no lo notas mientras tienes la sesión iniciada. Para abrir la tienda: WooCommerce › Ajustes › Visibilidad del sitio › Activo (Live).',
+    },
+  },
+  {
+    id: 'permalinks',
+    severity: 'critical',
+    test: (run, h) => /HTTP 404 on/.test(h) && serverNotFound(run),
+    title: { en: 'The web server does not find the pages of the site', el: 'Ο server δεν βρίσκει τις σελίδες της ιστοσελίδας', es: 'El servidor no encuentra las páginas del sitio' },
+    detail: {
+      en: 'The "not found" answer comes from the web server itself and not from the website, so probably every page except the homepage is missing. In WordPress this happens when the address rules get lost, for example after a move: open Settings › Permalinks and press "Save Changes", which writes them again. If that does not help, ask the hosting company to check the .htaccess file (or the nginx rules).',
+      el: 'Την απάντηση «δεν βρέθηκε» τη δίνει ο ίδιος ο server και όχι η ιστοσελίδα, οπότε πιθανότατα λείπουν όλες οι σελίδες εκτός από την αρχική. Στο WordPress αυτό συμβαίνει όταν χαθούν οι κανόνες των διευθύνσεων, π.χ. μετά από μεταφορά: ανοίξτε Ρυθμίσεις › Μόνιμοι σύνδεσμοι και πατήστε «Αποθήκευση αλλαγών» για να γραφτούν ξανά. Αν δεν βοηθήσει, ζητήστε από την εταιρεία φιλοξενίας να ελέγξει το αρχείο .htaccess (ή τους κανόνες του nginx).',
+      es: 'La respuesta «no encontrado» la da el propio servidor y no el sitio web, así que probablemente faltan todas las páginas menos la de inicio. En WordPress ocurre cuando se pierden las reglas de las direcciones, por ejemplo tras un traslado: abre Ajustes › Enlaces permanentes y pulsa «Guardar cambios» para escribirlas de nuevo. Si no ayuda, pide al alojamiento que revise el archivo .htaccess (o las reglas de nginx).',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'The "not found" answer comes from the web server itself and not from the shop, so probably every page except the homepage is missing. This happens when the address rules in the .htaccess file get lost, for example after a move: open Shop Parameters › Traffic & SEO and save the friendly URL settings once, which writes the file again. If that does not help, ask the hosting company to check .htaccess (or the nginx rules).',
+          el: 'Την απάντηση «δεν βρέθηκε» τη δίνει ο ίδιος ο server και όχι το κατάστημα, οπότε πιθανότατα λείπουν όλες οι σελίδες εκτός από την αρχική. Συμβαίνει όταν χαθούν οι κανόνες των διευθύνσεων στο αρχείο .htaccess, π.χ. μετά από μεταφορά: ανοίξτε Παράμετροι Καταστήματος › Κίνηση & SEO και αποθηκεύστε μία φορά τις ρυθμίσεις για τα φιλικά URL, ώστε να γραφτεί ξανά το αρχείο. Αν δεν βοηθήσει, ζητήστε από την εταιρεία φιλοξενίας να ελέγξει το .htaccess (ή τους κανόνες του nginx).',
+          es: 'La respuesta «no encontrado» la da el propio servidor y no la tienda, así que probablemente faltan todas las páginas menos la de inicio. Ocurre cuando se pierden las reglas de las direcciones del archivo .htaccess, por ejemplo tras un traslado: abre Parámetros de la tienda › Tráfico y SEO y guarda una vez los ajustes de URL amigables, lo que vuelve a escribir el archivo. Si no ayuda, pide al alojamiento que revise .htaccess (o las reglas de nginx).',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'The "not found" answer comes from the web server itself and not from the shop, so probably every page with an "SEO URL" is missing. This happens when the .htaccess file gets lost, for example after a move: OpenCart brings it as .htaccess.txt, and it works once it is renamed to .htaccess (on nginx the host adds the rules). Until then you can switch off System › Settings › Edit › Server › "Use SEO URLs", and the shop opens with plain addresses.',
+          el: 'Την απάντηση «δεν βρέθηκε» τη δίνει ο ίδιος ο server και όχι το κατάστημα, οπότε πιθανότατα λείπουν όλες οι σελίδες με «SEO URL». Συμβαίνει όταν χαθεί το αρχείο .htaccess, π.χ. μετά από μεταφορά: το OpenCart το φέρνει ως .htaccess.txt και λειτουργεί αφού μετονομαστεί σε .htaccess (στο nginx τους κανόνες τους βάζει η εταιρεία φιλοξενίας). Μέχρι τότε μπορείτε να κλείσετε το System › Settings › Edit › Server › «Use SEO URLs», ώστε το κατάστημα να ανοίγει με απλές διευθύνσεις.',
+          es: 'La respuesta «no encontrado» la da el propio servidor y no la tienda, así que probablemente faltan todas las páginas con «SEO URL». Ocurre cuando se pierde el archivo .htaccess, por ejemplo tras un traslado: OpenCart lo trae como .htaccess.txt y funciona al renombrarlo a .htaccess (en nginx las reglas las añade el alojamiento). Mientras tanto puedes desactivar System › Settings › Edit › Server › «Use SEO URLs», y la tienda se abrirá con direcciones simples.',
+        },
+      },
+      Shopify: {
+        detail: {
+          en: 'The "not found" answer comes from the web server itself and not from the shop, and Shopify never answers like this. Probably the domain points to another server: look at Settings › Domains in Shopify, and at the DNS records of the domain.',
+          el: 'Την απάντηση «δεν βρέθηκε» τη δίνει ο ίδιος ο server και όχι το κατάστημα, και το Shopify δεν απαντά ποτέ έτσι. Πιθανότατα το domain δείχνει σε άλλον server: δείτε Settings › Domains στο Shopify και τις εγγραφές DNS του domain.',
+          es: 'La respuesta «no encontrado» la da el propio servidor y no la tienda, y Shopify nunca responde así. Probablemente el dominio apunta a otro servidor: mira Settings › Domains en Shopify y los registros DNS del dominio.',
+        },
+      },
+    },
+  },
+  {
+    id: 'not-found',
+    severity: 'critical',
+    test: has(/HTTP 404 on/),
+    title: { en: 'A page is missing (HTTP 404)', el: 'Λείπει μια σελίδα (HTTP 404)', es: 'Falta una página (HTTP 404)' },
+    detail: {
+      en: 'The address in the message above does not exist any more. In WordPress, look in Pages › Trash and restore the page, or check whether its address was changed. If the page moved on purpose, write the new address in journeyguard.yml. If it is the cart or the checkout of a WooCommerce shop, also check WooCommerce › Settings › Advanced › Page setup.',
+      el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Στο WordPress, κοιτάξτε στις Σελίδες › Κάδος απορριμμάτων και επαναφέρετε τη σελίδα, ή ελέγξτε μήπως άλλαξε η διεύθυνσή της. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml. Αν πρόκειται για το καλάθι ή το ταμείο ενός καταστήματος WooCommerce, ελέγξτε και το WooCommerce › Ρυθμίσεις › Για προχωρημένους › Ρύθμιση σελίδας.',
+      es: 'La dirección del mensaje de arriba ya no existe. En WordPress, mira en Páginas › Papelera y restaura la página, o comprueba si cambió su dirección. Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml. Si es el carrito o el pago de una tienda WooCommerce, revisa también WooCommerce › Ajustes › Avanzado › Configuración de páginas.',
+    },
+    platforms: {
+      PrestaShop: {
+        detail: {
+          en: 'The address in the message above does not exist any more. Look in the back office whether the product or page was deleted or switched off, or whether its friendly URL was changed. For the cart and the checkout, look at Shop Parameters › Traffic & SEO, which has the addresses of these pages. If the page moved on purpose, write the new address in journeyguard.yml.',
+          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε το φιλικό URL. Για το καλάθι και το ταμείο, δείτε Παράμετροι Καταστήματος › Κίνηση & SEO, όπου βρίσκονται οι διευθύνσεις αυτών των σελίδων. Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml.',
+          es: 'La dirección del mensaje de arriba ya no existe. Mira en el back office si el producto o la página se borró o se desactivó, o si cambió su URL amigable. Para el carrito y el proceso de compra, mira Parámetros de la tienda › Tráfico y SEO, donde están las direcciones de esas páginas. Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml.',
+        },
+      },
+      OpenCart: {
+        detail: {
+          en: 'The address in the message above does not exist any more. Look in the back office whether the product, category or page was deleted or switched off, or whether its address was changed (Design › SEO URL). If the page moved on purpose, write the new address in journeyguard.yml.',
+          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο διαχειριστικό μήπως το προϊόν, η κατηγορία ή η σελίδα διαγράφηκε ή απενεργοποιήθηκε, ή μήπως άλλαξε η διεύθυνσή της (Design › SEO URL). Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml.',
+          es: 'La dirección del mensaje de arriba ya no existe. Mira en el panel de administración si el producto, la categoría o la página se borró o se desactivó, o si cambió su dirección (Design › SEO URL). Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml.',
+        },
+      },
+      Shopify: {
+        detail: {
+          en: 'The address in the message above does not exist any more. Look in Shopify whether the product or page was deleted, is a draft, or is no longer available in the sales channel "Online Store". If the page moved on purpose, write the new address in journeyguard.yml.',
+          el: 'Η διεύθυνση στο μήνυμα παραπάνω δεν υπάρχει πια. Δείτε στο Shopify μήπως το προϊόν ή η σελίδα διαγράφηκε, είναι πρόχειρο (draft) ή δεν είναι πια διαθέσιμο στο κανάλι πωλήσεων «Online Store». Αν η σελίδα μεταφέρθηκε σκόπιμα, γράψτε τη νέα διεύθυνση στο journeyguard.yml.',
+          es: 'La dirección del mensaje de arriba ya no existe. Mira en Shopify si el producto o la página se borró, es un borrador o ya no está disponible en el canal de ventas «Online Store». Si la página se movió a propósito, escribe la nueva dirección en journeyguard.yml.',
+        },
+      },
+    },
+  },
+  {
+    id: 'rest-closed',
+    severity: 'critical',
+    test: has(/cannot reach the shop: its requests to the REST API/),
+    title: { en: 'Customers cannot order: the REST API is closed to visitors', el: 'Οι πελάτες δεν μπορούν να παραγγείλουν: το REST API είναι κλειστό για τους επισκέπτες', es: 'Los clientes no pueden pedir: la API REST está cerrada a los visitantes' },
+    detail: {
+      en: 'The checkout form shows, but every order needs the REST API of the site (addresses under /wp-json/), and the site refuses it to visitors who are not logged in. Usually a security plugin does this ("disable the REST API", "only for logged-in users"). Switch that option off, or allow /wp-json/wc/store/ for everyone.',
+      el: 'Η φόρμα του ταμείου εμφανίζεται, αλλά κάθε παραγγελία χρειάζεται το REST API της ιστοσελίδας (διευθύνσεις κάτω από /wp-json/), και η ιστοσελίδα το αρνείται σε όσους δεν είναι συνδεδεμένοι. Συνήθως το κάνει κάποιο plugin ασφαλείας («απενεργοποίηση REST API», «μόνο για συνδεδεμένους χρήστες»). Κλείστε αυτή την επιλογή ή επιτρέψτε το /wp-json/wc/store/ για όλους.',
+      es: 'El formulario de compra se muestra, pero cada pedido necesita la API REST del sitio (direcciones bajo /wp-json/), y el sitio la niega a quien no ha iniciado sesión. Suele hacerlo un plugin de seguridad («desactivar la API REST», «solo para usuarios registrados»). Desactiva esa opción o permite /wp-json/wc/store/ para todos.',
+    },
+  },
+  {
+    id: 'no-delivery',
+    severity: 'critical',
+    test: has(/offers no delivery option to .* customers there cannot complete|offers no way of delivery/),
+    title: { en: 'No delivery option for your customers', el: 'Κανένας τρόπος αποστολής για τους πελάτες σας', es: 'Ninguna opción de envío para tus clientes' },
+    detail: {
+      en: 'The checkout finds no way to deliver to the address set in "deliverTo", so an order cannot be completed. Check WooCommerce › Settings › Shipping: the shipping zone of that area must exist and have at least one method switched on.',
+      el: 'Το ταμείο δεν βρίσκει τρόπο αποστολής για τη διεύθυνση που έχει οριστεί στο "deliverTo", οπότε η παραγγελία δεν ολοκληρώνεται. Ελέγξτε WooCommerce › Ρυθμίσεις › Αποστολή: πρέπει να υπάρχει ζώνη αποστολής για την περιοχή, με τουλάχιστον έναν ενεργό τρόπο.',
+      es: 'El proceso de compra no encuentra forma de enviar a la dirección indicada en «deliverTo», así que no se puede completar un pedido. Revisa WooCommerce › Ajustes › Envío: debe existir una zona de envío para esa área con al menos un método activo.',
+    },
+    platforms: {
+      PrestaShop: {
+        title: { en: 'Customers cannot choose a delivery method', el: 'Οι πελάτες δεν μπορούν να επιλέξουν τρόπο αποστολής', es: 'Los clientes no pueden elegir una forma de envío' },
+        detail: {
+          en: 'No carrier serves the address of the test guest, so the checkout ends there. Check that a carrier is active and covers the zone, weight and price (Shipping › Carriers). If you do not deliver to that address on purpose, set another one with the "guest" option.',
+          el: 'Καμία μεταφορική δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε η παραγγελία σταματά εκεί. Ελέγξτε ότι υπάρχει ενεργή μεταφορική που καλύπτει τη ζώνη, το βάρος και την τιμή (Αποστολή › Μεταφορείς). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
+          es: 'Ningún transportista atiende la dirección del invitado de prueba, así que la compra termina ahí. Comprueba que haya un transportista activo que cubra la zona, el peso y el precio (Transporte › Transportistas). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
+        },
+      },
+      OpenCart: {
+        title: { en: 'Customers cannot choose a delivery method', el: 'Οι πελάτες δεν μπορούν να επιλέξουν τρόπο αποστολής', es: 'Los clientes no pueden elegir una forma de envío' },
+        detail: {
+          en: 'No delivery method serves the address of the test guest, so the checkout ends there. Check that one is enabled and covers the geo zone and the weight (Extensions › Shipping). If you do not deliver to that address on purpose, set another one with the "guest" option.',
+          el: 'Κανένας τρόπος αποστολής δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε το ταμείο σταματά εκεί. Ελέγξτε ότι υπάρχει ένας ενεργός που καλύπτει τη γεωγραφική ζώνη (geo zone) και το βάρος (Extensions › Shipping). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
+          es: 'Ningún método de envío cubre la dirección del invitado de prueba, así que el proceso de compra termina ahí. Comprueba que haya uno activo que cubra la zona geográfica (geo zone) y el peso (Extensions › Shipping). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
+        },
+      },
+    },
+  },
+  {
+    id: 'delivery-unsure',
+    severity: 'warning',
+    test: has(/offers no delivery option to .* could not be completed there/),
+    title: { en: 'The shop offers no delivery: please check now', el: 'Το κατάστημα δεν προσφέρει αποστολή: ελέγξτε το τώρα', es: 'La tienda no ofrece envío: compruébalo ahora' },
+    detail: {
+      en: 'For the address in the message above, the checkout offers neither delivery nor pickup, and then no order can be placed. If you deliver there, this is a fault that stops sales: check WooCommerce › Settings › Shipping, where the zone of your country needs at least one method switched on. If you deliver to certain areas only, nothing is wrong: set deliverTo to an address you do deliver to (e.g. deliverTo: "CY 3035"), and JourneyGuard will check delivery there and raise an alert when it disappears.',
+      el: 'Για τη διεύθυνση στο μήνυμα παραπάνω, το ταμείο δεν προσφέρει ούτε αποστολή ούτε παραλαβή, και τότε δεν μπορεί να γίνει παραγγελία. Αν στέλνετε εκεί, πρόκειται για βλάβη που σταματά τις πωλήσεις: ελέγξτε WooCommerce › Ρυθμίσεις › Αποστολή, όπου η ζώνη της χώρας σας χρειάζεται τουλάχιστον έναν ενεργό τρόπο. Αν στέλνετε μόνο σε ορισμένες περιοχές, δεν υπάρχει πρόβλημα: ορίστε στο deliverTo μια διεύθυνση στην οποία στέλνετε (π.χ. deliverTo: "CY 3035"), και το JourneyGuard θα ελέγχει την αποστολή εκεί και θα ειδοποιεί όταν χαθεί.',
+      es: 'Para la dirección del mensaje de arriba, el proceso de compra no ofrece ni envío ni recogida, y así no se puede hacer ningún pedido. Si envías allí, es un fallo que detiene las ventas: revisa WooCommerce › Ajustes › Envío, donde la zona de tu país necesita al menos un método activo. Si solo envías a ciertas zonas, no pasa nada: indica en deliverTo una dirección a la que sí envías (p. ej. deliverTo: "CY 3035"), y JourneyGuard comprobará el envío allí y avisará cuando desaparezca.',
+    },
+  },
+  {
+    id: 'checkout-page',
+    severity: 'critical',
+    test: has(/there is no checkout on that page/),
+    title: { en: 'The checkout button leads to a page without a checkout', el: 'Το κουμπί για το ταμείο οδηγεί σε σελίδα χωρίς ταμείο', es: 'El botón de compra lleva a una página sin proceso de compra' },
+    detail: {
+      en: 'Customers cannot finish an order. Check WooCommerce › Settings › Advanced › Page setup: "Checkout page" must be your checkout page. If it is the right page, its content was removed: edit the page and add the Checkout block (or the shortcode [woocommerce_checkout]) again.',
+      el: 'Οι πελάτες δεν μπορούν να ολοκληρώσουν παραγγελία. Ελέγξτε WooCommerce › Ρυθμίσεις › Για προχωρημένους › Ρύθμιση σελίδας: η «Σελίδα ταμείου» πρέπει να είναι η σελίδα του ταμείου σας. Αν είναι η σωστή σελίδα, χάθηκε το περιεχόμενό της: επεξεργαστείτε τη σελίδα και προσθέστε ξανά το μπλοκ «Ταμείο» (ή το shortcode [woocommerce_checkout]).',
+      es: 'Los clientes no pueden terminar un pedido. Revisa WooCommerce › Ajustes › Avanzado › Configuración de páginas: «Página de finalizar compra» debe ser tu página de compra. Si es la página correcta, se borró su contenido: edítala y añade de nuevo el bloque Finalizar compra (o el shortcode [woocommerce_checkout]).',
+    },
+  },
+  {
+    id: 'checkout-script',
+    severity: 'critical',
+    test: has(/a script it needs did not load/),
+    title: { en: 'The checkout stays empty: one of its files is missing', el: 'Το ταμείο μένει άδειο: λείπει ένα αρχείο του', es: 'La página de compra queda vacía: falta uno de sus archivos' },
+    detail: {
+      en: 'Customers see an empty checkout page, because the file named in the message above could not be loaded. Usually a plugin update stopped half-way or a cache still points to an old file. Clear the cache of the site and the CDN; if that does not help, install WooCommerce (or the plugin in the file\'s address) again in the same version.',
+      el: 'Οι πελάτες βλέπουν άδεια σελίδα ταμείου, γιατί δεν φορτώθηκε το αρχείο που αναφέρει το μήνυμα παραπάνω. Συνήθως μια ενημέρωση plugin σταμάτησε στη μέση ή κάποιο cache δείχνει ακόμη σε παλιό αρχείο. Καθαρίστε το cache της ιστοσελίδας και του CDN· αν δεν βοηθήσει, εγκαταστήστε ξανά το WooCommerce (ή το plugin που φαίνεται στη διεύθυνση του αρχείου) στην ίδια έκδοση.',
+      es: 'Los clientes ven una página de compra vacía, porque no se pudo cargar el archivo que nombra el mensaje de arriba. Normalmente una actualización de un plugin se quedó a medias o una caché sigue apuntando a un archivo antiguo. Vacía la caché del sitio y del CDN; si no ayuda, reinstala WooCommerce (o el plugin que aparece en la dirección del archivo) en la misma versión.',
+    },
+  },
+  {
+    id: 'order-locked',
+    severity: 'critical',
+    test: has(/The order button stays locked/),
+    title: { en: 'Customers cannot press the order button', el: 'Οι πελάτες δεν μπορούν να πατήσουν το κουμπί της παραγγελίας', es: 'Los clientes no pueden pulsar el botón de pedido' },
+    detail: {
+      en: 'The checkout asks the shop for the total and the payment methods, and keeps the order button under a grey sheet until it gets a good answer. That answer does not come, so nobody can order. Usual causes: a plugin that crashes at that moment (delivery, payment or invoice plugins first), a firewall or security plugin that blocks "wc-ajax", or a checkout page kept in the page cache. Ask your developer or host to look at the PHP error log for the time of this check.',
+      el: 'Το ταμείο ρωτά το κατάστημα για το σύνολο και τους τρόπους πληρωμής, και κρατά το κουμπί της παραγγελίας κλειδωμένο μέχρι να πάρει σωστή απάντηση. Η απάντηση δεν έρχεται, οπότε κανείς δεν μπορεί να παραγγείλει. Συνηθισμένες αιτίες: ένα plugin που κρασάρει εκείνη τη στιγμή (πρώτα δείτε τα plugins αποστολής, πληρωμής και τιμολόγησης), ένα firewall ή plugin ασφαλείας που μπλοκάρει το «wc-ajax», ή μια σελίδα ταμείου αποθηκευμένη στο page cache. Ζητήστε από τον προγραμματιστή ή την εταιρεία φιλοξενίας να δει το αρχείο σφαλμάτων PHP για την ώρα αυτού του ελέγχου.',
+      es: 'La página de pago pide a la tienda el total y los métodos de pago, y mantiene bloqueado el botón de pedido hasta recibir una respuesta correcta. Esa respuesta no llega, así que nadie puede hacer un pedido. Causas habituales: un plugin que falla en ese momento (primero los de envío, pago o facturación), un cortafuegos o plugin de seguridad que bloquea «wc-ajax», o una página de pago guardada en la caché. Pide a tu desarrollador o a tu alojamiento que mire el registro de errores de PHP a la hora de esta comprobación.',
+    },
+  },
+  {
+    id: 'cart-storage',
+    severity: 'critical',
+    test: has(/the shop does not keep the cart/),
+    title: { en: 'The shop cannot keep carts', el: 'Το κατάστημα δεν μπορεί να κρατήσει τα καλάθια', es: 'La tienda no puede guardar los carritos' },
+    detail: {
+      en: 'The button works and the shop confirms the product, but a moment later the cart is empty: the place where WooCommerce stores carts does not work. Ask your developer or hosting company to check the database (the table that ends in "woocommerce_sessions", free disk space) and an object cache such as Redis. WooCommerce › Status shows missing tables, and its tool "Verify base database tables" creates them again.',
+      el: 'Το κουμπί λειτουργεί και το κατάστημα επιβεβαιώνει το προϊόν, αλλά αμέσως μετά το καλάθι είναι άδειο: δεν λειτουργεί ο χώρος όπου το WooCommerce αποθηκεύει τα καλάθια. Ζητήστε από τον τεχνικό ή την εταιρεία φιλοξενίας να ελέγξει τη βάση δεδομένων (τον πίνακα που τελειώνει σε «woocommerce_sessions», τον ελεύθερο χώρο στον δίσκο) και το object cache, π.χ. Redis. Το WooCommerce › Κατάσταση δείχνει πίνακες που λείπουν, και το εργαλείο του για επαλήθευση των πινάκων της βάσης τους δημιουργεί ξανά.',
+      es: 'El botón funciona y la tienda confirma el producto, pero un momento después el carrito está vacío: no funciona el lugar donde WooCommerce guarda los carritos. Pide a tu desarrollador o al alojamiento que revise la base de datos (la tabla que termina en «woocommerce_sessions», el espacio libre en disco) y la caché de objetos, como Redis. WooCommerce › Estado muestra las tablas que faltan, y su herramienta para verificar las tablas de la base de datos las crea de nuevo.',
+    },
+  },
   {
     id: 'dns',
     severity: 'critical',
@@ -186,7 +439,7 @@ const RULES: Rule[] = [
     id: 'cart-session',
     severity: 'critical',
     test: has(/cart session was lost/),
-    title: { en: 'Customers lose their cart at checkout', el: 'Οι πελάτες χάνουν το καλάθι τους στο ταμείο', es: 'Los clientes pierden el carrito al comprar' },
+    title: { en: 'Customers lose their cart', el: 'Οι πελάτες χάνουν το καλάθι τους', es: 'Los clientes pierden el carrito' },
     detail: {
       en: 'Cart and checkout pages are probably being cached. Exclude /cart, /checkout and /my-account from page caching and the CDN.',
       el: 'Πιθανότατα γίνεται caching στις σελίδες καλαθιού και ταμείου. Εξαιρέστε τα /cart, /checkout και /my-account από το page cache και το CDN.',
@@ -380,14 +633,91 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: 'cart-refused',
+    severity: 'warning',
+    test: has(/does not accept this cart at checkout/),
+    title: { en: 'The checkout turns the cart away: please check why', el: 'Το ταμείο δεν δέχεται το καλάθι: ελέγξτε γιατί', es: 'El proceso de compra rechaza el carrito: comprueba por qué' },
+    detail: {
+      en: 'The message above is in the shop\'s own words, and only you can tell what it means. If it speaks of a problem (a service that does not answer, something to try again later), customers cannot buy: look at it now. If it is a rule of yours, for example a minimum order, all is well: JourneyGuard puts one piece of one product in the cart. Then set productUrl to a product that can be bought on its own (for a minimum order, a more expensive one), and the checkout and the payment methods are checked again.',
+      el: 'Το μήνυμα παραπάνω είναι με τα λόγια του καταστήματος και μόνο εσείς ξέρετε τι σημαίνει. Αν μιλά για πρόβλημα (μια υπηρεσία που δεν απαντά, κάτι που πρέπει να δοκιμαστεί ξανά αργότερα), οι πελάτες δεν μπορούν να αγοράσουν: δείτε το τώρα. Αν είναι δικός σας κανόνας, π.χ. ελάχιστη παραγγελία, όλα είναι εντάξει: το JourneyGuard βάζει στο καλάθι ένα τεμάχιο από ένα προϊόν. Τότε ορίστε στο productUrl ένα προϊόν που αγοράζεται μόνο του (για ελάχιστη παραγγελία, ένα ακριβότερο) και θα ελέγχονται ξανά το ταμείο και οι τρόποι πληρωμής.',
+      es: 'El mensaje de arriba son las palabras de la propia tienda, y solo tú sabes qué significa. Si habla de un problema (un servicio que no responde, algo que hay que intentar más tarde), los clientes no pueden comprar: míralo ahora. Si es una regla tuya, por ejemplo un pedido mínimo, todo está bien: JourneyGuard pone en el carrito una unidad de un producto. Entonces indica en productUrl un producto que se pueda comprar solo (para un pedido mínimo, uno más caro) y se volverán a comprobar el proceso de compra y los métodos de pago.',
+    },
+  },
+  {
+    id: 'catalogue',
+    severity: 'info',
+    test: has(/does not sell them to visitors/),
+    title: { en: 'Visitors cannot buy here without an account', el: 'Οι επισκέπτες δεν μπορούν να αγοράσουν χωρίς λογαριασμό', es: 'Los visitantes no pueden comprar aquí sin una cuenta' },
+    detail: {
+      en: 'The products are there, but the shop does not let visitors buy them. For a wholesale shop or a catalogue this is normal, and JourneyGuard then checks the website and the products only: make a test purchase by hand from time to time. If everyone should be able to buy, a catalogue or "prices after login" plugin is switched on by mistake: check it now.',
+      el: 'Τα προϊόντα υπάρχουν, αλλά το κατάστημα δεν αφήνει τους επισκέπτες να τα αγοράσουν. Για κατάστημα χονδρικής ή κατάλογο αυτό είναι φυσιολογικό, και το JourneyGuard ελέγχει τότε μόνο την ιστοσελίδα και τα προϊόντα: κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι. Αν πρέπει να μπορούν να αγοράζουν όλοι, έχει ενεργοποιηθεί κατά λάθος plugin καταλόγου ή «τιμές μετά τη σύνδεση»: ελέγξτε το τώρα.',
+      es: 'Los productos están ahí, pero la tienda no deja que los visitantes los compren. En una tienda mayorista o un catálogo es normal, y entonces JourneyGuard solo comprueba el sitio y los productos: haz una compra de prueba manualmente de vez en cuando. Si todos deberían poder comprar, hay un plugin de catálogo o de «precios tras iniciar sesión» activado por error: compruébalo ahora.',
+    },
+  },
+  {
+    id: 'button-missing',
+    severity: 'warning',
+    test: has(/shows its price but no add-to-cart button/),
+    title: { en: 'The add-to-cart button is not there: please check now', el: 'Δεν υπάρχει κουμπί «Προσθήκη στο καλάθι»: ελέγξτε το τώρα', es: 'No está el botón de añadir al carrito: compruébalo ahora' },
+    detail: {
+      en: 'Open the product in a private window. If you sell to everyone, the button is missing and nobody can buy: undo the last change to the theme or the plugins. If customers here need an account to buy, nothing is wrong, and JourneyGuard checks the website and the products only: make a test purchase by hand from time to time.',
+      el: 'Ανοίξτε το προϊόν σε ιδιωτικό παράθυρο. Αν πουλάτε σε όλους, το κουμπί λείπει και κανείς δεν μπορεί να αγοράσει: αναιρέστε την τελευταία αλλαγή στο θέμα ή στα plugins. Αν οι πελάτες σας χρειάζονται λογαριασμό για να αγοράσουν, δεν υπάρχει πρόβλημα, και το JourneyGuard ελέγχει μόνο την ιστοσελίδα και τα προϊόντα: κάντε κατά διαστήματα μια δοκιμαστική αγορά με το χέρι.',
+      es: 'Abre el producto en una ventana privada. Si vendes a todo el mundo, falta el botón y nadie puede comprar: deshaz el último cambio en el tema o los plugins. Si tus clientes necesitan una cuenta para comprar, no pasa nada, y JourneyGuard solo comprueba el sitio y los productos: haz una compra de prueba manualmente de vez en cuando.',
+    },
+  },
+  {
+    id: 'payment-hidden',
+    severity: 'warning',
+    test: has(/payment methods are on the checkout page, but a visitor does not see them/),
+    title: { en: 'The payment methods are hidden: please check now', el: 'Οι τρόποι πληρωμής είναι κρυμμένοι: ελέγξτε το τώρα', es: 'Los métodos de pago están ocultos: compruébalo ahora' },
+    detail: {
+      en: 'Put a product in the cart and go through the checkout up to the payment. If the payment methods appear after you fill in the form or press "next", nothing is wrong: JourneyGuard does not know this kind of checkout yet, so please report it. If they never appear, nobody can pay: undo the last change to the theme or to the checkout plugin.',
+      el: 'Βάλτε ένα προϊόν στο καλάθι και προχωρήστε στο ταμείο μέχρι την πληρωμή. Αν οι τρόποι πληρωμής εμφανίζονται αφού συμπληρώσετε τη φόρμα ή πατήσετε «Επόμενο», δεν υπάρχει πρόβλημα: το JourneyGuard δεν γνωρίζει ακόμη αυτό το είδος ταμείου, οπότε αναφέρετέ το. Αν δεν εμφανίζονται ποτέ, κανείς δεν μπορεί να πληρώσει: αναιρέστε την τελευταία αλλαγή στο θέμα ή στο plugin του ταμείου.',
+      es: 'Pon un producto en el carrito y avanza en el proceso de compra hasta el pago. Si los métodos de pago aparecen al rellenar el formulario o pulsar «siguiente», no pasa nada: JourneyGuard aún no conoce este tipo de proceso de compra, así que infórmanos. Si no aparecen nunca, nadie puede pagar: deshaz el último cambio en el tema o en el plugin de pago.',
+    },
+  },
+  {
+    id: 'product-input',
+    severity: 'info',
+    test: has(/asks the customer to fill in a field before/),
+    title: { en: 'The product needs something only a customer can fill in', el: 'Το προϊόν ζητά κάτι που μόνο ο πελάτης μπορεί να συμπληρώσει', es: 'El producto pide algo que solo el cliente puede rellenar' },
+    detail: {
+      en: 'Most likely this is not a fault. The products JourneyGuard tried have a field of their own (a name for the label, an extra to choose). Set productUrl to a product that goes into the cart without one, so that the cart, the checkout and the payment methods are checked.',
+      el: 'Πιθανότατα δεν είναι βλάβη. Τα προϊόντα που δοκίμασε το JourneyGuard έχουν δικό τους πεδίο (ένα όνομα για την ετικέτα, μια επιλογή). Ορίστε στο productUrl ένα προϊόν που μπαίνει στο καλάθι χωρίς τέτοιο πεδίο, ώστε να ελέγχονται το καλάθι, το ταμείο και οι τρόποι πληρωμής.',
+      es: 'Lo más probable es que no sea un fallo. Los productos que probó JourneyGuard tienen un campo propio (un nombre para la etiqueta, un extra que elegir). Indica en productUrl un producto que se añada al carrito sin ese campo, para que se comprueben el carrito, el proceso de compra y los métodos de pago.',
+    },
+  },
+  {
+    id: 'missing-files',
+    severity: 'warning',
+    test: has(/script\/style file\(s\) failed to load/),
+    title: { en: 'The page has lost some of its styles or scripts', el: 'Η σελίδα έχει χάσει μέρος από τα στυλ ή τα scripts της', es: 'La página ha perdido algunos de sus estilos o scripts' },
+    detail: {
+      en: 'Files that give the page its look and its buttons could not be loaded, so parts of it may look wrong or not react. Clear the cache of the site and the CDN, and open the page in a private window. If it still looks wrong, install the plugin, module or theme named in the file\'s address again.',
+      el: 'Δεν φορτώθηκαν αρχεία που δίνουν στη σελίδα την εμφάνιση και τα κουμπιά της, οπότε κάποια σημεία μπορεί να φαίνονται λάθος ή να μην αντιδρούν. Καθαρίστε το cache της ιστοσελίδας και του CDN και ανοίξτε τη σελίδα σε ιδιωτικό παράθυρο. Αν εξακολουθεί να φαίνεται λάθος, εγκαταστήστε ξανά το plugin, το πρόσθετο ή το θέμα που φαίνεται στη διεύθυνση του αρχείου.',
+      es: 'No se pudieron cargar archivos que dan a la página su aspecto y sus botones, así que algunas partes pueden verse mal o no reaccionar. Vacía la caché del sitio y del CDN y abre la página en una ventana privada. Si sigue viéndose mal, reinstala el plugin, el módulo o el tema que aparece en la dirección del archivo.',
+    },
+  },
+  {
+    id: 'delivery-option',
+    severity: 'info',
+    test: has(/option deliverTo \(/),
+    title: { en: 'The option "deliverTo" needs a correction', el: 'Η επιλογή "deliverTo" χρειάζεται διόρθωση', es: 'La opción «deliverTo» necesita una corrección' },
+    detail: {
+      en: 'The shop is not at fault. Write the country code and a postcode you deliver to, e.g. deliverTo: "CY 1065", and add the region where WooCommerce uses one, e.g. "ES:M 28013". Or remove the option.',
+      el: 'Δεν φταίει το κατάστημα. Γράψτε τον κωδικό της χώρας και έναν ταχυδρομικό κώδικα στον οποίο στέλνετε, π.χ. deliverTo: "CY 1065", και προσθέστε την περιφέρεια όπου τη χρησιμοποιεί το WooCommerce, π.χ. "ES:M 28013". Ή αφαιρέστε την επιλογή.',
+      es: 'La tienda no tiene la culpa. Escribe el código del país y un código postal al que envíes, p. ej. deliverTo: "CY 1065", y añade la provincia donde WooCommerce la usa, p. ej. "ES:M 28013". O elimina la opción.',
+    },
+  },
+  {
     id: 'overlay',
     severity: 'warning',
     test: has(/covers the .* so it could not be clicked/),
     title: { en: 'A banner or pop-up is in the way', el: 'Ένα banner ή pop-up εμποδίζει τον έλεγχο', es: 'Un banner o una ventana emergente bloquea el paso' },
     detail: {
-      en: 'JourneyGuard closes common cookie banners and pop-ups (always choosing "necessary only"), but this one stayed on top of the button. Check on a phone that customers can close it, then report it as a false alarm so it can be recognised, or add a click step that closes it.',
-      el: 'Το JourneyGuard κλείνει τα συνηθισμένα cookie banners και pop-ups (πάντα με «Μόνο τα απαραίτητα»), αλλά αυτό έμεινε πάνω από το κουμπί. Ελέγξτε από κινητό ότι οι πελάτες μπορούν να το κλείσουν και αναφέρετέ το ως ψευδή συναγερμό ώστε να αναγνωρίζεται, ή προσθέστε ένα βήμα click που το κλείνει.',
-      es: 'JourneyGuard cierra los banners de cookies y ventanas emergentes habituales (siempre eligiendo «solo lo necesario»), pero este se quedó sobre el botón. Comprueba desde un móvil que los clientes puedan cerrarlo y repórtalo como una falsa alarma para reconocerlo, o añade un paso de clic que lo cierre.',
+      en: 'JourneyGuard closes common cookie banners and pop-ups (always choosing "necessary only"), but this one stayed on top of the page. Open the page on a phone now: if customers cannot close it either, they cannot buy or write to you. If they can, report it as a false alarm so it can be recognised, or add a click step that closes it.',
+      el: 'Το JourneyGuard κλείνει τα συνηθισμένα cookie banners και pop-ups (πάντα με «Μόνο τα απαραίτητα»), αλλά αυτό έμεινε πάνω από τη σελίδα. Ανοίξτε τώρα τη σελίδα από κινητό: αν δεν μπορούν να το κλείσουν ούτε οι πελάτες, δεν μπορούν να αγοράσουν ή να σας γράψουν. Αν μπορούν, αναφέρετέ το ως ψευδή συναγερμό ώστε να αναγνωρίζεται, ή προσθέστε ένα βήμα click που το κλείνει.',
+      es: 'JourneyGuard cierra los banners de cookies y ventanas emergentes habituales (siempre eligiendo «solo lo necesario»), pero este se quedó sobre la página. Abre la página ahora desde un móvil: si los clientes tampoco pueden cerrarlo, no pueden comprar ni escribirte. Si pueden, repórtalo como una falsa alarma para reconocerlo, o añade un paso de clic que lo cierre.',
     },
   },
   {
@@ -415,12 +745,12 @@ const RULES: Rule[] = [
   {
     id: 'out-of-stock',
     severity: 'warning',
-    test: has(/No product is (in stock|available)|no published products|set in productUrl is sold out/),
+    test: has(/No product is (in stock|available)|no published products|set in productUrl is sold out|on the shop page are sold out/),
     title: { en: 'No product can be bought', el: 'Κανένα προϊόν δεν μπορεί να αγοραστεί', es: 'No se puede comprar ningún producto' },
     detail: {
-      en: 'Every product looks out of stock or unavailable. If that is unexpected, check stock sync; otherwise set "productUrl" for the monitor.',
-      el: 'Όλα τα προϊόντα φαίνονται εξαντλημένα ή μη διαθέσιμα. Αν δεν είναι αναμενόμενο, ελέγξτε τον συγχρονισμό αποθήκης· αλλιώς ορίστε "productUrl" για τον έλεγχο.',
-      es: 'Todos los productos parecen agotados o no disponibles. Si no es lo esperado, revisa la sincronización del inventario; si no, define «productUrl» para el monitor.',
+      en: 'Every product looks out of stock or unavailable. If that is unexpected, check the stock sync, and whether the products still have a price: an import can empty either. Otherwise set "productUrl" for the monitor.',
+      el: 'Όλα τα προϊόντα φαίνονται εξαντλημένα ή μη διαθέσιμα. Αν δεν είναι αναμενόμενο, ελέγξτε τον συγχρονισμό αποθήκης και αν τα προϊόντα έχουν ακόμη τιμή: μια εισαγωγή αρχείου μπορεί να αδειάσει και τα δύο. Αλλιώς ορίστε "productUrl" για τον έλεγχο.',
+      es: 'Todos los productos parecen agotados o no disponibles. Si no es lo esperado, revisa la sincronización del inventario y si los productos conservan su precio: una importación puede vaciar ambos. Si no, define «productUrl» para el monitor.',
     },
     platforms: {
       OpenCart: {
@@ -505,26 +835,6 @@ const RULES: Rule[] = [
       en: 'Customers see the top of the checkout and nothing after it. A PHP error or an add-on ended the page early: look at the PHP error log around the time of this check, and at the add-on or theme you changed last.',
       el: 'Οι πελάτες βλέπουν το πάνω μέρος του ταμείου και τίποτα μετά. Κάποιο σφάλμα PHP ή πρόσθετο σταμάτησε τη σελίδα νωρίτερα: δείτε το PHP error log για την ώρα του ελέγχου και το πρόσθετο ή το θέμα που αλλάξατε τελευταία.',
       es: 'Los clientes ven la parte superior del proceso de compra y nada más. Un error de PHP o un complemento terminó la página antes de tiempo: mira el registro de errores de PHP a la hora de esta comprobación y el último complemento o tema que cambiaste.',
-    },
-  },
-  {
-    id: 'no-delivery',
-    severity: 'critical',
-    test: has(/offers no way of delivery/),
-    title: { en: 'Customers cannot choose a delivery method', el: 'Οι πελάτες δεν μπορούν να επιλέξουν τρόπο αποστολής', es: 'Los clientes no pueden elegir una forma de envío' },
-    detail: {
-      en: 'No carrier serves the address of the test guest, so the checkout ends there. Check that a carrier is active and covers the zone, weight and price (Shipping › Carriers). If you do not deliver to that address on purpose, set another one with the "guest" option.',
-      el: 'Καμία μεταφορική δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε η παραγγελία σταματά εκεί. Ελέγξτε ότι υπάρχει ενεργή μεταφορική που καλύπτει τη ζώνη, το βάρος και την τιμή (Αποστολή › Μεταφορείς). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
-      es: 'Ningún transportista atiende la dirección del invitado de prueba, así que la compra termina ahí. Comprueba que haya un transportista activo que cubra la zona, el peso y el precio (Transporte › Transportistas). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
-    },
-    platforms: {
-      OpenCart: {
-        detail: {
-          en: 'No delivery method serves the address of the test guest, so the checkout ends there. Check that one is enabled and covers the geo zone and the weight (Extensions › Shipping). If you do not deliver to that address on purpose, set another one with the "guest" option.',
-          el: 'Κανένας τρόπος αποστολής δεν εξυπηρετεί τη διεύθυνση του δοκιμαστικού πελάτη, οπότε το ταμείο σταματά εκεί. Ελέγξτε ότι υπάρχει ένας ενεργός που καλύπτει τη γεωγραφική ζώνη (geo zone) και το βάρος (Extensions › Shipping). Αν σκόπιμα δεν στέλνετε σε αυτή τη διεύθυνση, ορίστε άλλη με την επιλογή «guest».',
-          es: 'Ningún método de envío cubre la dirección del invitado de prueba, así que el proceso de compra termina ahí. Comprueba que haya uno activo que cubra la zona geográfica (geo zone) y el peso (Extensions › Shipping). Si no envías a esa dirección a propósito, indica otra con la opción «guest».',
-        },
-      },
     },
   },
   {
@@ -650,6 +960,10 @@ export function diagnose(run: RunResult, language: Language = 'en'): Hint[] {
   const ids = new Set(hints.map((h) => h.id));
   return hints.filter((h) => {
     if (h.id === 'layout-changed' && hints.some((o) => o.severity === 'critical')) return false;
+    if ((h.id === 'dns' || h.id === 'unreachable' || h.id === 'missing-files') && ids.has('wrong-address')) return false;
+    if (h.id === 'not-found' && ids.has('permalinks')) return false;
+    if (h.id === 'ajax' && (ids.has('permalinks') || ids.has('rest-closed') || ids.has('wrong-address'))) return false;
+    if ((h.id === 'server-error' || h.id === 'ajax') && ids.has('order-locked')) return false;
     if (h.id === 'server-error' && (ids.has('wp-critical') || ids.has('database') || ids.has('maintenance'))) return false;
     return true;
   });

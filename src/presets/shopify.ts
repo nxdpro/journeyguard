@@ -30,7 +30,14 @@ export const shopifyPreset: PresetBuilder = (options, { lang }) => {
       {
         name: label(lang, 'website'),
         steps: [
-          { name: 'Storefront opens', goto: '/' },
+          {
+            name: 'Storefront opens',
+            custom: async (ctx) => {
+              // The hints name Shopify's own menus, also when the storefront does not open.
+              ctx.info.platform = 'Shopify';
+              await gotoUrl(ctx, '/', ctx.timeoutMs);
+            },
+          },
           {
             name: 'Store is open to the public',
             custom: async (ctx) => {

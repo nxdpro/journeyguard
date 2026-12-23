@@ -1,8 +1,8 @@
-import type { Locator, Page, Response } from 'playwright';
+import type { Locator, Page, Request, Response } from 'playwright';
 import type { SelectorInput, Step, StepContext } from './types.js';
 import { STEP_ACTIONS } from './types.js';
 import { SafetyError } from './safety.js';
-import { dismissOverlays } from './overlays.js';
+import { closeWhatCovers, dismissOverlays } from './overlays.js';
 import { formatDuration, resolveUrl, truncate } from './util.js';
 
 export class StepError extends Error {
@@ -56,13 +56,21 @@ export function describeStep(step: Step): string {
   return 'Custom check';
 }
 
-/** Builds a locator that matches the first of several fallback selectors. */
-export function locate(page: Page, sel: SelectorInput): Locator {
+/** Everything that matches one of several fallback selectors, in page order, hidden or not. */
+export function locateAll(page: Page, sel: SelectorInput): Locator {
   const list = Array.isArray(sel) ? sel : [sel];
   if (list.length === 0) throw new StepError('Empty selector list');
   let loc = page.locator(list[0]!);
   for (const s of list.slice(1)) loc = loc.or(page.locator(s));
-  return loc.first();
+  return loc;
+}
+
+/**
+ * The first match a visitor can see. Pages often carry a second, hidden copy of a button or a form (a bar
+ * that slides in while scrolling, a menu for phones), and it may well come first in the page.
+ */
+export function locate(page: Page, sel: SelectorInput): Locator {
+  return locateAll(page, sel).filter({ visible: true }).first();
 }
 
 async function waitVisible(loc: Locator, sel: string, timeout: number): Promise<void> {
@@ -125,6 +133,80 @@ function coveredError(e: unknown, label: string): unknown {
   );
 }
 
+/**
+ * Waits until a control could be clicked, closing what lies on top of it as a visitor would. A trial
+ * click never clicks, so it can wait for the control to be ready (and so show its final label to the
+ * safety check) and be repeated after closing a late pop-up.
+ */
+async function reach(ctx: StepContext, loc: Locator, left: () => number): Promise<void> {
+  try {
+    await loc.click({ trial: true, timeout: Math.min(left(), 8_000) });
+  } catch (e) {
+    if ((e as Error).name !== 'TimeoutError' && !/intercepts pointer events/.test((e as Error).message)) throw e;
+    await dismissOverlays(ctx.page);
+    if (/intercepts pointer events/.test((e as Error).message)) await closeWhatCovers(ctx.page, loc);
+    await loc.click({ trial: true, timeout: left() });
+  }
+}
+
+/** Pop-ups open a moment after the page: give them this long before asking whether one is in the way. */
+const POPUP_DELAY_MS = 3_000;
+
+/**
+ * Runs in the page. Themes draw a field's label inside the empty field: the label, or anything else in
+ * the row that holds this one field only, is a part of the field and not something that covers it.
+ */
+function underItsOwnLabel(field: Element): boolean {
+  const box = field.getBoundingClientRect();
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (!top || top === field) return false;
+  if (Array.from((field as HTMLInputElement).labels ?? []).some((label) => label.contains(top))) return true;
+  let row: Element | null = null;
+  for (let el = field.parentElement; el && !el.matches('form, body') && el.querySelectorAll('input:not([type=hidden]), select, textarea, button').length === 1; el = el.parentElement) row = el;
+  return row !== null && row.contains(top);
+}
+
+/**
+ * "Visible" is also true for a field that lies under a pop-up. Asks whether a visitor could click it;
+ * "not tested" when something covers it, because JourneyGuard cannot know whether a customer can close
+ * that. Any other reason a trial click gives says nothing about pop-ups and is left alone.
+ */
+export async function assertNotCovered(ctx: StepContext, loc: Locator, label: string, timeout: number): Promise<void> {
+  const age = await ctx.page.evaluate(() => performance.now()).catch(() => POPUP_DELAY_MS);
+  if (age < POPUP_DELAY_MS) await ctx.page.waitForTimeout(POPUP_DELAY_MS - age);
+  await dismissOverlays(ctx.page);
+  await loc.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => undefined);
+  if (await loc.evaluate(underItsOwnLabel, undefined, { timeout: 2_000 }).catch(() => false)) return;
+  const deadline = Date.now() + Math.min(timeout, 12_000);
+  try {
+    await reach(ctx, loc, () => Math.max(1_000, deadline - Date.now()));
+  } catch (e) {
+    const covered = coveredError(e, label);
+    if (covered instanceof NotTestedError) throw covered;
+  }
+}
+
+/** Ticks a checkbox or radio button; "not tested" when a pop-up lies on top of it. */
+export async function safeCheck(ctx: StepContext, loc: Locator, label: string, timeout: number): Promise<void> {
+  const deadline = Date.now() + timeout;
+  const left = () => Math.max(1_000, deadline - Date.now());
+  try {
+    try {
+      await loc.check({ timeout: Math.min(left(), 8_000) });
+    } catch (e) {
+      if (!/intercepts pointer events/.test((e as Error).message)) {
+        if ((e as Error).name !== 'TimeoutError') throw e;
+      } else {
+        await dismissOverlays(ctx.page);
+        await closeWhatCovers(ctx.page, loc);
+      }
+      await loc.check({ timeout: left() });
+    }
+  } catch (e) {
+    throw coveredError(e, label);
+  }
+}
+
 /** Clicks a locator, refusing order/payment controls while safe mode is on. */
 export async function safeClick(ctx: StepContext, loc: Locator, label: string, timeout: number): Promise<void> {
   await waitVisible(loc, label, timeout);
@@ -133,15 +215,7 @@ export async function safeClick(ctx: StepContext, loc: Locator, label: string, t
   // Close cookie banners and pop-ups that appeared since the page loaded, as a visitor would.
   await dismissOverlays(ctx.page);
   try {
-    // A trial click never clicks, so it can wait for the control to be ready (and so show its
-    // final label to the safety check) and be repeated after closing a late pop-up.
-    try {
-      await loc.click({ trial: true, timeout: Math.min(left(), 8_000) });
-    } catch (e) {
-      if ((e as Error).name !== 'TimeoutError' && !/intercepts pointer events/.test((e as Error).message)) throw e;
-      await dismissOverlays(ctx.page);
-      await loc.click({ trial: true, timeout: left() });
-    }
+    await reach(ctx, loc, left);
     if (ctx.safeMode) {
       const danger = await dangerOf(loc);
       if (danger) throw new SafetyError(danger);
@@ -181,6 +255,9 @@ const MAINTENANCE_PAGES: Record<string, string> = {
   OpenCart: '#common-maintenance',
 };
 
+/** Host and port, without a leading "www.": the usual www redirect stays on the same site. */
+const hostOf = (url: string) => new URL(url).host.replace(/^www\./, '');
+
 export async function gotoUrl(ctx: StepContext, target: string, timeout: number): Promise<void> {
   await openPage(ctx, target, timeout);
 }
@@ -189,12 +266,25 @@ export async function gotoUrl(ctx: StepContext, target: string, timeout: number)
 export async function openPage(ctx: StepContext, target: string, timeout: number): Promise<Response | null> {
   const url = resolveUrl(ctx.baseUrl, target);
   let response;
+  // The address the browser was asking for last: a redirect may lead somewhere else than to `url`.
+  let asked = url;
+  const follow = (r: Request) => {
+    if (r.isNavigationRequest() && r.frame() === ctx.page.mainFrame()) asked = r.url();
+  };
+  ctx.page.on('request', follow);
   try {
     response = await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
   } catch (e) {
     const msg = (e as Error).message.split('\n')[0] ?? '';
     if ((e as Error).name === 'TimeoutError') throw new StepError(`Page did not load within ${formatDuration(timeout)}: ${url}`);
+    if (/ERR_TOO_MANY_REDIRECTS/.test(msg)) throw new StepError(`The page redirects in an endless loop (ERR_TOO_MANY_REDIRECTS): ${url}`);
+    const code = /net::(ERR_(?:NAME_NOT_RESOLVED|CONNECTION|ADDRESS)\w*)/.exec(msg)?.[1];
+    if (code && hostOf(asked) !== hostOf(ctx.baseUrl)) {
+      throw new StepError(`The site sends visitors to another address, which does not open: ${new URL(asked).origin} (${code})`);
+    }
     throw new StepError(`Could not open ${url}: ${msg}`);
+  } finally {
+    ctx.page.off('request', follow);
   }
   const status = response?.status();
   if (response && status !== undefined && status >= 400) {
@@ -221,7 +311,11 @@ export async function executeStep(step: Step, ctx: StepContext, timeout: number)
 
   if ('custom' in step) return step.custom({ ...ctx, timeoutMs: timeout });
 
-  if ('goto' in step) return gotoUrl(ctx, step.goto, timeout);
+  if ('goto' in step) {
+    // An address the owner wrote into the journey is expected, even on another host.
+    const url = resolveUrl(ctx.baseUrl, step.goto);
+    return gotoUrl({ ...ctx, baseUrl: url }, url, timeout);
+  }
 
   if ('click' in step) {
     const c = step.click;
@@ -257,8 +351,7 @@ export async function executeStep(step: Step, ctx: StepContext, timeout: number)
   if ('check' in step) {
     const loc = locate(page, step.check);
     await waitVisible(loc, selectorLabel(step.check), timeout);
-    await loc.check({ timeout });
-    return;
+    return safeCheck(ctx, loc, selectorLabel(step.check), timeout);
   }
 
   if ('press' in step) {
@@ -292,7 +385,7 @@ export async function executeStep(step: Step, ctx: StepContext, timeout: number)
 
   if ('expectHidden' in step) {
     try {
-      await locate(page, step.expectHidden).waitFor({ state: 'hidden', timeout });
+      await locateAll(page, step.expectHidden).first().waitFor({ state: 'hidden', timeout });
     } catch {
       throw new StepError(`Element is still visible: ${selectorLabel(step.expectHidden)}`);
     }

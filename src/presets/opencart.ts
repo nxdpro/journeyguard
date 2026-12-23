@@ -33,6 +33,7 @@ import {
   timeLeft,
   TOO_SLOW,
   UNKNOWN_CHECKOUT,
+  tick,
 } from './common.js';
 import { isDelivered, panelsAtRest, payAsGuest } from './opencart-payment.js';
 import { label, optBool, optRecord, optStr, optStrings, type PresetBuilder } from './options.js';
@@ -570,9 +571,8 @@ async function openCheckout(ctx: StepContext, checkoutPath: string | undefined, 
 async function guestForm(ctx: StepContext): Promise<void> {
   const guest = ctx.page.locator('#collapse-checkout-option input[name="account"][value="guest"]');
   if ((await guest.count()) === 0) return;
-  // While the panel still slides open, a click lands next to the button.
+  await tick(ctx, guest);
   await panelsAtRest(ctx);
-  await guest.check({ force: true, timeout: ctx.timeoutMs });
   await safeClick(ctx, ctx.page.locator('#button-account'), 'continue button', ctx.timeoutMs);
   const email = ctx.page.locator('#collapse-payment-address input[name="email"]');
   const there = (state: 'attached' | 'visible', timeout: number) => email.waitFor({ state, timeout }).then(() => true, () => false);

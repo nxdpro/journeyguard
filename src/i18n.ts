@@ -355,6 +355,16 @@ type Replacement = string | ((...groups: string[]) => string);
 const GREEK_LABELS: Record<string, string> = {
   'add to cart button': 'κουμπί «Προσθήκη στο καλάθι»',
   'submit button': 'κουμπί αποστολής της φόρμας',
+  'email field of the checkout': 'πεδίο email του ταμείου',
+  'checkbox of the form': 'πλαίσιο επιλογής της φόρμας',
+  'choice in the form': 'πεδίο επιλογής της φόρμας',
+};
+const SPANISH_LABELS: Record<string, string> = {
+  'add to cart button': 'el botón «añadir al carrito»',
+  'submit button': 'el botón de envío del formulario',
+  'email field of the checkout': 'el campo de correo del proceso de compra',
+  'checkbox of the form': 'la casilla del formulario',
+  'choice in the form': 'la opción del formulario',
 };
 /** The kinds of error page that src/presets/common.ts tells apart, in Greek and Spanish. */
 const ERROR_PAGES: Record<string, [string, string]> = {
@@ -459,6 +469,34 @@ const INBOX_TO_VISITOR = /^A message with the test code arrived in the mailbox (
 const INBOX_UNCODED = /^A new message that mentions the test's visitor address (\S+) arrived in the mailbox (\S+), but it does not contain the test code.*$/;
 
 const GREEK_ERRORS: [RegExp, Replacement][] = [
+  [/^The page redirects in an endless loop \(ERR_TOO_MANY_REDIRECTS\): (\S+)$/, 'Η σελίδα ανακατευθύνει ασταμάτητα και δεν ανοίγει (ERR_TOO_MANY_REDIRECTS): $1'],
+  [/^The site sends visitors to another address, which does not open: (\S+) \((\S+)\)$/, 'Η ιστοσελίδα στέλνει τους επισκέπτες σε άλλη διεύθυνση, που δεν ανοίγει: $1 ($2)'],
+  [/^The shop is in "coming soon" mode.*$/, 'Το κατάστημα είναι σε λειτουργία «Έρχεται σύντομα»: οι επισκέπτες βλέπουν μια ανακοίνωση αντί για τη σελίδα'],
+  [/^Element not visible after (.+?): checkout form$/, 'Η φόρμα του ταμείου δεν εμφανίστηκε μέσα σε $1'],
+  [/^Element not visible after (.+?): email field of the checkout$/, 'Το πεδίο email του ταμείου δεν εμφανίστηκε μέσα σε $1'],
+  [/^Element not visible after (.+?): product in the cart$/, 'Το προϊόν δεν εμφανίστηκε στη σελίδα του καλαθιού μέσα σε $1'],
+  [/^The cart page is empty although the product was added.*$/, 'Η σελίδα του καλαθιού είναι άδεια, παρότι το προϊόν προστέθηκε: το καλάθι χάθηκε (συνήθως λόγω caching στις σελίδες καλαθιού/ταμείου ή προβλήματος με cookies)'],
+  [/^The shop said that the product was added, but the cart is empty.*$/, 'Το κατάστημα είπε ότι το προϊόν προστέθηκε, αλλά το καλάθι είναι άδειο: το κατάστημα δεν κρατά το καλάθι'],
+  [/^Clicked "add to cart" but the cart is still empty: the shop answered with an error \(HTTP (\d+)\)$/, 'Πατήθηκε η «Προσθήκη στο καλάθι», αλλά το καλάθι έμεινε άδειο: το κατάστημα απάντησε με σφάλμα (HTTP $1)'],
+  [/^The order button stays locked: the checkout asks the shop for the total and gets an error \(HTTP (\d+) on (\S+)\)$/, 'Το κουμπί της παραγγελίας μένει κλειδωμένο: το ταμείο ζητά το σύνολο από το κατάστημα και παίρνει σφάλμα (HTTP $1 στο $2)'],
+  [/^The order button stays locked: the checkout was still loading after (.+)$/, 'Το κουμπί της παραγγελίας μένει κλειδωμένο: το ταμείο φόρτωνε ακόμη μετά από $1'],
+  [/^The first products on the shop page are sold out, .*$/, 'Τα πρώτα προϊόντα στη σελίδα του καταστήματος είναι εξαντλημένα και το JourneyGuard δεν βρήκε κάποιο που να μπαίνει στο καλάθι. Ορίστε στο productUrl ένα διαθέσιμο προϊόν.'],
+  [/^No product is in stock and purchasable \(the product is sold out\)$/, 'Το προϊόν του ελέγχου είναι εξαντλημένο'],
+  [/^Clicked "add to cart" but the cart is still empty: the shop says "(.*)"$/, 'Πατήθηκε η «Προσθήκη στο καλάθι», αλλά το καλάθι έμεινε άδειο: το κατάστημα λέει «$1»'],
+  [/^The product asks the customer to fill in a field.*$/, 'Το προϊόν ζητά από τον πελάτη να συμπληρώσει ένα πεδίο πριν μπει στο καλάθι, και το JourneyGuard δεν μπορεί να ξέρει τι να γράψει. Ορίστε στο productUrl ένα προϊόν χωρίς τέτοιο πεδίο.'],
+  [/^The shop shows its products but does not sell them to visitors.*$/, 'Το κατάστημα δείχνει τα προϊόντα του, αλλά δεν τα πουλά σε επισκέπτες (π.χ. «συνδεθείτε για να δείτε τιμές» ή λειτουργία καταλόγου), οπότε ο έλεγχος ως επισκέπτης σταματά εδώ. Το JourneyGuard δεν συνδέεται ποτέ σε λογαριασμό.'],
+  [/^The product shows its price but no add-to-cart button, .*$/, 'Το προϊόν δείχνει την τιμή του αλλά όχι κουμπί «Προσθήκη στο καλάθι», και δίπλα του υπάρχει σύνδεσμος για σύνδεση στον λογαριασμό. Είτε το κατάστημα πουλά μόνο σε πελάτες με λογαριασμό, είτε λείπει το κουμπί.'],
+  [/^The payment methods are on the checkout page, but a visitor does not see them.*$/, 'Οι τρόποι πληρωμής υπάρχουν στη σελίδα του ταμείου, αλλά ο επισκέπτης δεν τους βλέπει, οπότε το JourneyGuard δεν μπορεί να ξέρει αν οι πελάτες μπορούν να πληρώσουν.'],
+  [/^No product is in stock and purchasable: the products have no price$/, 'Κανένα προϊόν δεν είναι διαθέσιμο για αγορά: τα προϊόντα δεν έχουν τιμή'],
+  [/^The checkout cannot reach the shop: .*\(HTTP (\d+)\)$/, 'Το ταμείο δεν επικοινωνεί με το κατάστημα: τα αιτήματά του στο REST API (/wp-json/) απορρίπτονται (HTTP $1)'],
+  [/^The shop offers no delivery option to (.+), so customers there cannot complete an order$/, 'Το κατάστημα δεν προσφέρει τρόπο αποστολής για $1, οπότε οι πελάτες εκεί δεν μπορούν να ολοκληρώσουν παραγγελία'],
+  [/^The shop offers no delivery option to (.+), so this order could not be completed there\..*$/, 'Το κατάστημα δεν προσφέρει τρόπο αποστολής για $1, οπότε αυτή η παραγγελία δεν θα μπορούσε να ολοκληρωθεί εκεί. Αν στέλνετε μόνο σε ορισμένες περιοχές, ορίστε στο deliverTo μια διεύθυνση στην οποία στέλνετε.'],
+  [/^The option deliverTo \("(.*)"\) is not an address.*$/, 'Η επιλογή deliverTo («$1») δεν είναι διεύθυνση που καταλαβαίνει το JourneyGuard. Γράψτε τον κωδικό της χώρας και έναν ταχυδρομικό κώδικα, π.χ. «CY 1065».'],
+  [/^The shop did not accept the address of the option deliverTo \("(.*)"\).*$/, 'Το κατάστημα δεν δέχτηκε τη διεύθυνση της επιλογής deliverTo («$1»), οπότε η αποστολή δεν ελέγχθηκε.'],
+  [/^The shop does not accept this cart at checkout: "(.*)"\..*$/, 'Το κατάστημα δεν δέχεται αυτό το καλάθι στο ταμείο: «$1». Ορίστε στο productUrl ένα προϊόν που αγοράζεται μόνο του, π.χ. ένα ακριβότερο.'],
+  [/^Checkout refuses the cart: .*$/, 'Το ταμείο απορρίπτει το καλάθι: λέει ότι υπάρχουν προβλήματα με τα προϊόντα του'],
+  [/^The checkout button opens (\S+), and there is no checkout on that page$/, 'Το κουμπί για το ταμείο ανοίγει τη σελίδα $1, και εκεί δεν υπάρχει ταμείο'],
+  [/^The checkout form did not appear, because a script it needs did not load: (\S+) \((.*)\)$/, 'Η φόρμα του ταμείου δεν εμφανίστηκε, γιατί δεν φορτώθηκε ένα script που χρειάζεται: $1 ($2)'],
   [INBOX_MISSING, (_m, user, wait, seen, bounce, reply) =>
     `Η φόρμα είπε ότι το μήνυμα στάλθηκε, αλλά δεν έφτασε στο γραμματοκιβώτιο ${user} μέσα σε ${wait}.${!seen ? '' : seen === '1' ? ' Στο ίδιο διάστημα έφτασε 1 άλλο νέο μήνυμα.' : ` Στο ίδιο διάστημα έφτασαν ${seen} άλλα νέα μηνύματα.`}${bounce ? ' Έφτασε όμως ειδοποίηση αποτυχίας παράδοσης που αναφέρει τη δοκιμή.' : ''}${reply ? ' Έφτασε αυτόματη απάντηση που παραθέτει τη δοκιμή, όχι όμως η ίδια η ειδοποίηση.' : ''}`],
   [INBOX_SPAM, 'Το δοκιμαστικό μήνυμα έφτασε στον φάκελο ανεπιθύμητων «$1» του $2 και όχι στον φάκελο «$3». Εκεί καταλήγουν πιθανότατα και τα μηνύματα των πραγματικών πελατών.'],
@@ -511,7 +549,7 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
   [/^The form treated the test message as spam.*$/, 'Η φόρμα θεώρησε το δοκιμαστικό μήνυμα spam (το μπλόκαρε plugin anti-spam). Επιτρέψτε τη διεύθυνση IP του JourneyGuard στο plugin και βεβαιωθείτε ότι δεν απορρίπτονται πραγματικά μηνύματα.'],
   [/^The form rejected the test input(?:: "(.*)")?\..*$/, (_m, msg) => `Η φόρμα απέρριψε τα δοκιμαστικά στοιχεία${msg ? ` («${msg}»)` : ''}. Ορίστε τι να συμπληρώνεται με την επιλογή «fields».`],
   [/^(.+) blocked the monitor \(HTTP (\d+)\) on (\S+)\..*$/, (_m, who, status, url) =>
-    `${who === 'Rate limiting' ? 'Ο περιορισμός αιτημάτων (rate limiting) του server' : `Το ${who}`} μπλόκαρε τον έλεγχο (HTTP ${status}) στη σελίδα ${url}. Επιτρέψτε τη διεύθυνση IP του server όπου τρέχει το JourneyGuard, ή ένα μυστικό header που ορίζετε για το site στο «headers».`],
+    `${who === 'Rate limiting' ? 'Ο περιορισμός αιτημάτων (rate limiting) του server' : who === 'A firewall' ? 'Κάποιο firewall' : `Το ${who}`} μπλόκαρε τον έλεγχο (HTTP ${status}) στη σελίδα ${url}. Επιτρέψτε τη διεύθυνση IP του server όπου τρέχει το JourneyGuard, ή ένα μυστικό header που ορίζετε για το site στο «headers».`],
   [/^Something on the page covers the (.+), so it could not be clicked \((.*)\)\..*$/, (_m, name, el) => `Κάτι στη σελίδα καλύπτει το ${label(name)} και δεν μπορεί να πατηθεί (${el}). Συνήθως είναι cookie banner ή pop-up που δεν έκλεισε.`],
   [/^The cart total is zero.*$/, 'Το σύνολο του καλαθιού είναι μηδέν, οπότε το ταμείο δεν ζητά πληρωμή. Ορίστε productUrl σε προϊόν με τιμή για να ελέγχονται οι τρόποι πληρωμής.'],
   [/^This product loads its options on demand.*$/, 'Το προϊόν φορτώνει τις επιλογές του δυναμικά, οπότε δεν φαίνεται ποιος συνδυασμός είναι διαθέσιμος. Ορίστε productUrl σε απλό προϊόν.'],
@@ -553,6 +591,34 @@ const GREEK_ERRORS: [RegExp, Replacement][] = [
 ];
 
 const SPANISH_ERRORS: [RegExp, Replacement][] = [
+  [/^The page redirects in an endless loop \(ERR_TOO_MANY_REDIRECTS\): (\S+)$/, 'La página redirige sin fin y no se abre (ERR_TOO_MANY_REDIRECTS): $1'],
+  [/^The site sends visitors to another address, which does not open: (\S+) \((\S+)\)$/, 'El sitio envía a los visitantes a otra dirección, que no se abre: $1 ($2)'],
+  [/^The shop is in "coming soon" mode.*$/, 'La tienda está en modo «Próximamente»: los visitantes ven un anuncio en lugar de la página'],
+  [/^Element not visible after (.+?): checkout form$/, 'El formulario de compra no apareció en $1'],
+  [/^Element not visible after (.+?): email field of the checkout$/, 'El campo de correo del formulario de compra no apareció en $1'],
+  [/^Element not visible after (.+?): product in the cart$/, 'El producto no apareció en la página del carrito en $1'],
+  [/^The cart page is empty although the product was added.*$/, 'La página del carrito está vacía aunque el producto se añadió: se perdió el carrito (normalmente por la caché de las páginas de carrito y pago o por las cookies)'],
+  [/^The shop said that the product was added, but the cart is empty.*$/, 'La tienda dijo que el producto se había añadido, pero el carrito está vacío: la tienda no guarda el carrito'],
+  [/^Clicked "add to cart" but the cart is still empty: the shop answered with an error \(HTTP (\d+)\)$/, 'Se pulsó «añadir al carrito», pero el carrito sigue vacío: la tienda respondió con un error (HTTP $1)'],
+  [/^The order button stays locked: the checkout asks the shop for the total and gets an error \(HTTP (\d+) on (\S+)\)$/, 'El botón de pedido sigue bloqueado: la página de pago pide el total a la tienda y recibe un error (HTTP $1 en $2)'],
+  [/^The order button stays locked: the checkout was still loading after (.+)$/, 'El botón de pedido sigue bloqueado: la página de pago seguía cargando después de $1'],
+  [/^The first products on the shop page are sold out, .*$/, 'Los primeros productos de la página de la tienda están agotados y JourneyGuard no encontró ninguno que pudiera añadir al carrito. Indica en productUrl un producto en existencias.'],
+  [/^No product is in stock and purchasable \(the product is sold out\)$/, 'El producto de la comprobación está agotado'],
+  [/^Clicked "add to cart" but the cart is still empty: the shop says "(.*)"$/, 'Se pulsó «añadir al carrito», pero el carrito sigue vacío: la tienda dice «$1»'],
+  [/^The product asks the customer to fill in a field.*$/, 'El producto pide al cliente que rellene un campo antes de añadirlo al carrito, y JourneyGuard no puede saber qué escribir. Indica en productUrl un producto sin ese campo.'],
+  [/^The shop shows its products but does not sell them to visitors.*$/, 'La tienda muestra sus productos, pero no los vende a visitantes (por ejemplo, «inicia sesión para ver los precios» o modo catálogo), así que la comprobación como invitado se detiene aquí. JourneyGuard nunca inicia sesión.'],
+  [/^The product shows its price but no add-to-cart button, .*$/, 'El producto muestra su precio pero no el botón de añadir al carrito, y junto a él hay un enlace para iniciar sesión. O la tienda solo vende a clientes con cuenta, o falta el botón.'],
+  [/^The payment methods are on the checkout page, but a visitor does not see them.*$/, 'Los métodos de pago están en la página de pago, pero un visitante no los ve, así que JourneyGuard no puede saber si los clientes pueden pagar.'],
+  [/^No product is in stock and purchasable: the products have no price$/, 'No hay ningún producto disponible para comprar: los productos no tienen precio'],
+  [/^The checkout cannot reach the shop: .*\(HTTP (\d+)\)$/, 'El proceso de compra no puede comunicarse con la tienda: sus solicitudes a la API REST (/wp-json/) son rechazadas (HTTP $1)'],
+  [/^The shop offers no delivery option to (.+), so customers there cannot complete an order$/, 'La tienda no ofrece ninguna opción de envío a $1, así que los clientes de allí no pueden completar un pedido'],
+  [/^The shop offers no delivery option to (.+), so this order could not be completed there\..*$/, 'La tienda no ofrece ninguna opción de envío a $1, así que este pedido no podría completarse allí. Si solo envías a ciertas zonas, indica en deliverTo una dirección a la que envíes.'],
+  [/^The option deliverTo \("(.*)"\) is not an address.*$/, 'La opción deliverTo («$1») no es una dirección que JourneyGuard entienda. Escribe el código del país y un código postal, por ejemplo «CY 1065».'],
+  [/^The shop did not accept the address of the option deliverTo \("(.*)"\).*$/, 'La tienda no aceptó la dirección de la opción deliverTo («$1»), así que no se pudo comprobar el envío.'],
+  [/^The shop does not accept this cart at checkout: "(.*)"\..*$/, 'La tienda no acepta este carrito en el proceso de compra: «$1». Indica en productUrl un producto que se pueda comprar solo, por ejemplo uno más caro.'],
+  [/^Checkout refuses the cart: .*$/, 'El proceso de compra rechaza el carrito: dice que hay problemas con sus productos'],
+  [/^The checkout button opens (\S+), and there is no checkout on that page$/, 'El botón de compra abre $1, y en esa página no hay proceso de compra'],
+  [/^The checkout form did not appear, because a script it needs did not load: (\S+) \((.*)\)$/, 'El formulario de compra no apareció, porque no se cargó un script que necesita: $1 ($2)'],
   [INBOX_MISSING, (_m, user, wait, seen, bounce, reply) =>
     `El formulario dijo que el mensaje se había enviado, pero no llegó al buzón ${user} en ${wait}.${!seen ? '' : seen === '1' ? ' En ese tiempo llegó otro mensaje nuevo.' : ` En ese tiempo llegaron otros ${seen} mensajes nuevos.`}${bounce ? ' Sí llegó un aviso de entrega fallida que menciona la prueba.' : ''}${reply ? ' Sí llegó una respuesta automática que cita la prueba, pero no la notificación.' : ''}`],
   [INBOX_SPAM, 'El mensaje de prueba llegó a la carpeta de spam «$1» de $2 y no a «$3». Es probable que los mensajes de los clientes reales también acaben allí.'],
@@ -602,8 +668,8 @@ const SPANISH_ERRORS: [RegExp, Replacement][] = [
   [/^The form treated the test message as spam.*$/, 'El formulario consideró spam el mensaje de prueba (lo bloqueó un plugin antispam). Permite la dirección IP de JourneyGuard en el plugin y comprueba que no se rechacen mensajes reales.'],
   [/^The form rejected the test input(?:: "(.*)")?\..*$/, (_m, msg) => `El formulario rechazó los datos de prueba${msg ? ` («${msg}»)` : ''}. Indica qué rellenar con la opción «fields».`],
   [/^(.+) blocked the monitor \(HTTP (\d+)\) on (\S+)\..*$/, (_m, who, status, url) =>
-    `${who === 'Rate limiting' ? 'La limitación de solicitudes (rate limiting) del servidor' : who} bloqueó la comprobación (HTTP ${status}) en ${url}. Permite la dirección IP del servidor donde funciona JourneyGuard, o un encabezado secreto que configures para el sitio en «headers».`],
-  [/^Something on the page covers the (.+), so it could not be clicked \((.*)\)\..*$/, (_m, name, el) => `Algo en la página cubre ${name === 'add to cart button' ? 'el botón «añadir al carrito»' : name === 'submit button' ? 'el botón de envío del formulario' : `«${name}»`} y no se puede pulsar (${el}). Normalmente es un banner de cookies o una ventana emergente que no se cerró.`],
+    `${who === 'Rate limiting' ? 'La limitación de solicitudes (rate limiting) del servidor' : who === 'A firewall' ? 'Un cortafuegos' : who} bloqueó la comprobación (HTTP ${status}) en ${url}. Permite la dirección IP del servidor donde funciona JourneyGuard, o un encabezado secreto que configures para el sitio en «headers».`],
+  [/^Something on the page covers the (.+), so it could not be clicked \((.*)\)\..*$/, (_m, name, el) => `Algo en la página cubre ${SPANISH_LABELS[name] ?? `«${name}»`} y no se puede pulsar (${el}). Normalmente es un banner de cookies o una ventana emergente que no se cerró.`],
   [/^The cart total is zero.*$/, 'El total del carrito es cero, así que el proceso de compra no solicita el pago. Indica productUrl con un producto que tenga precio para comprobar los métodos de pago.'],
   [/^This product loads its options on demand.*$/, 'El producto carga sus opciones dinámicamente, así que no se puede saber qué combinación está disponible. Indica productUrl con un producto sencillo.'],
   [/^The shop requires customers to log in before checkout.*$/, 'La tienda exige a los clientes iniciar sesión antes del proceso de compra, así que la comprobación como invitado se detiene aquí. El formulario del proceso de compra y los métodos de pago no se comprobaron: JourneyGuard nunca inicia sesión.'],

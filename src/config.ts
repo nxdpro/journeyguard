@@ -5,7 +5,7 @@ import { parseDocument } from 'yaml';
 import type { AlertConfig, Config, JourneyConfig, Language, MaintenanceWindow, Settings, SiteConfig, Step } from './types.js';
 import { STEP_ACTIONS } from './types.js';
 import { asText, closest, deepInterpolate, parseDuration } from './util.js';
-import { PRESET_NAMES, PRESET_OPTIONS, optInElsewhere, uselessOptions } from './presets/index.js';
+import { addressNotes, PRESET_NAMES, PRESET_OPTIONS, optInElsewhere, uselessOptions } from './presets/index.js';
 import { destinationKey, looksSecret } from './alerts/routing.js';
 import { FEW_FREE_MINUTES, freeMinutes, hoursText, isTimeZone, looksSwapped, looksSwappedQuiet, parseQuietHours, parseRemindEvery, parseWindow, windowLength, windowText, quietRange } from './timewindow.js';
 import { VERSION } from './version.js';
@@ -196,7 +196,7 @@ function validateJourney(j: unknown, where: string, problems: string[], warnings
   if (hasPreset && !PRESET_NAMES.includes(j.preset as string)) {
     problems.push(`${where}.preset: unknown preset "${String(j.preset)}" (available: ${PRESET_NAMES.join(', ')})`);
   }
-  if (hasPreset && isObject(j.options)) warnings.push(...uselessOptions(j.preset as string, j.options, PRESET_OPTIONS[j.preset as string] ?? []).map((note) => `${where}.options.${note}`));
+  if (hasPreset && isObject(j.options)) warnings.push(...[...uselessOptions(j.preset as string, j.options, PRESET_OPTIONS[j.preset as string] ?? []), ...addressNotes(j.preset as string, j.options)].map((note) => `${where}.options.${note}`));
   if (!hasPreset && typeof j.name !== 'string') problems.push(`${where}: custom journeys need a "name"`);
   if (hasSteps) (j.steps as unknown[]).forEach((s, i) => validateStep(s, `${where}.steps[${i}]`, problems));
   if (hasStages) {

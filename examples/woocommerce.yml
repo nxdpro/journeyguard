@@ -25,6 +25,7 @@ sites:
           # expectPayments: [Viva, Αντικαταβολή]   # alert if one of these disappears, not only when all do
           # paymentMemory: false                   # no notice when any other method disappears
           # checkoutPath: /tameio/
+          # deliverTo: "CY 3035"          # an address you deliver to: alert when no delivery option is left there
       - preset: contact-form
         options:
           path: /contact/

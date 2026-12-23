@@ -16,7 +16,7 @@ import type {
   StepResult,
 } from './types.js';
 import { assertNotBlocked, describeStep, executeStep, NotTestedError, StepError } from './steps.js';
-import { guardScript, orderRequestReason, SafetyError } from './safety.js';
+import { guardScript, orderRequestReason, SafetyError, isCheckoutUpdate } from './safety.js';
 import { diagnose } from './diagnose.js';
 import { NOT_REACHED } from './i18n.js';
 import { parseDuration, redact, slugify, truncate } from './util.js';
@@ -101,6 +101,10 @@ async function newContext(browser: Browser, settings: Settings, site: ResolvedSi
       if (settings.safeMode) {
         const reason = orderRequestReason(request.method(), request.url(), request.postData() ?? '');
         if (reason) {
+          // Stopped as well (it would leave a draft order behind), but the page sent it by itself: not a click on "order".
+          if (isCheckoutUpdate(request.method(), request.url(), request.headers()['x-http-method-override'])) {
+            return route.abort('blockedbyclient').catch(() => undefined);
+          }
           blockedRequests.push(`an order request (${reason})`);
           return route.abort('blockedbyclient').catch(() => undefined);
         }
@@ -171,6 +175,8 @@ async function attempt(browser: Browser, site: ResolvedSite, journey: ResolvedJo
     const failure = r.failure()?.errorText ?? 'failed';
     // Aborted requests are usually the page navigating away, not a fault.
     if (failure.includes('ERR_ABORTED')) return;
+    // Stopped by safe mode: the site has nothing to do with it.
+    if (failure.includes('ERR_BLOCKED_BY_CLIENT')) return;
     failedRequests.push({ url: redact(r.url()), method: r.method(), failure, resourceType: r.resourceType() });
   });
   page.on('response', (r) => {

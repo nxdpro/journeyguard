@@ -65,6 +65,28 @@ const INFO_LABELS: Record<string, [string, string, string, (v: string | number |
   flaky: ['Passed on retry', 'Πέρασε στη 2η προσπάθεια', 'Superado al reintentar', () => '✓'],
   variationSelected: ['Product options chosen', 'Επιλογές προϊόντος', 'Opciones de producto elegidas', () => '✓'],
   freeOrder: ['Free order (no payment step)', 'Δωρεάν παραγγελία (χωρίς πληρωμή)', 'Pedido gratuito (sin paso de pago)', () => '✓'],
+  checkoutInSteps: [
+    'Checkout in several steps',
+    'Ταμείο σε πολλά βήματα',
+    'Pago en varios pasos',
+    (_v, lang) =>
+      lang === 'el'
+        ? 'τα επόμενα βήματα διαβάστηκαν από τη σελίδα, δεν ανοίχτηκαν'
+        : lang === 'es'
+          ? 'los pasos siguientes se leyeron de la página, sin abrirlos'
+          : 'the later steps were read from the page, not opened',
+  ],
+  deliveryNotChecked: [
+    'Delivery not checked',
+    'Η αποστολή δεν ελέγχθηκε',
+    'Envío no comprobado',
+    (v, lang) =>
+      lang === 'el'
+        ? `κανένας τρόπος αποστολής για τη χώρα ${v} που διάλεξε το κατάστημα για αυτή την επίσκεψη· ορίστε deliverTo για να ελέγχεται`
+        : lang === 'es'
+          ? `ninguna opción de envío para el país ${v} que la tienda eligió para esta visita; define deliverTo para comprobarlo`
+          : `no delivery option for ${v}, the country the shop chose for this visit; set deliverTo to have it checked`,
+  ],
   loginRequired: ['Login required before checkout', 'Απαιτείται σύνδεση πριν από το ταμείο', 'Inicio de sesión obligatorio antes del proceso de compra', () => '✓'],
 };
 

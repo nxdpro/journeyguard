@@ -1,6 +1,6 @@
 import type { Response } from 'playwright';
 import type { StepContext } from '../types.js';
-import { gotoUrl, locate, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
+import { gotoUrl, locate, locateAll, NotTestedError, openPage, safeClick, StepError } from '../steps.js';
 import { resolveUrl } from '../util.js';
 import {
   addFailed,
@@ -422,7 +422,7 @@ async function openCart(ctx: StepContext, cartPath: string | undefined): Promise
   const added = ctx.info.added === true;
   delete ctx.info.added;
   const { itemsInCart } = await shopData(ctx);
-  const lines = itemsInCart === undefined ? await locate(ctx.page, CART_LINES).waitFor({ state: 'attached', timeout: ctx.timeoutMs }).then(() => 1, () => 0) : itemsInCart;
+  const lines = itemsInCart === undefined ? await locateAll(ctx.page, CART_LINES).first().waitFor({ state: 'attached', timeout: ctx.timeoutMs }).then(() => 1, () => 0) : itemsInCart;
   if (lines < 1) throw new StepError(added ? CART_LOST : CART_EMPTY);
   ctx.info.cartItems = lines;
 }

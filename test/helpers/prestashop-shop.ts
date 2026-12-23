@@ -8,6 +8,7 @@ import { resolveSites } from '../../src/resolve.js';
 import { Engine } from '../../src/engine.js';
 import type { RunResult } from '../../src/types.js';
 import * as m from './prestashop-markup.js';
+import { withPopup } from './popups.js';
 
 /** What can be wrong or different in a PrestaShop shop. Every one was seen in the lab (lab/prestashop/break.sh). */
 export type ShopMode =
@@ -35,6 +36,8 @@ export type ShopMode =
   | 'contact-failed'
   // Healthy, or not for the monitor to judge
   | 'greek'
+  | 'popup'
+  | 'side-cart'
   | 'plain'
   | 'long-list'
   | 'featured-only'
@@ -106,7 +109,7 @@ export function startPrestaShop(): Promise<PrestaShop> {
     });
     const send = (status: number, text: string, headers: Record<string, string | string[]> = {}) => {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
-      res.end(text);
+      res.end(withPopup(text, mode));
     };
     const html = (id: string, content: string, extra: { items?: number; status?: number; headers?: Record<string, string | string[]>; classes?: string } = {}) =>
       send(extra.status ?? 200, m.page({ id, title: 'PrestaShop', contact: has('plain') ? `${base}/index.php?controller=contact` : undefined, classes: extra.classes, noScript: has('script-gone'), data: has('old-version') ? undefined : { ...data(extra), page: { page_name: id } } }, content), extra.headers);

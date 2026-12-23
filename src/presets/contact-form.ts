@@ -2,7 +2,7 @@ import type { Locator, Page } from 'playwright';
 import type { InboxConfig, Step, StepContext } from '../types.js';
 import { ImapError } from '../imap.js';
 import { BASELINE_BUDGET_MS, NOTICE_WAIT_MS, WAIT_GRACE_MS, inboxBaseline, newToken, waitForMessage, type InboxBaseline, type InboxOutcome, type InboxSettings } from '../inbox.js';
-import { gotoUrl, NotTestedError, safeClick, StepError } from '../steps.js';
+import { gotoUrl, NotTestedError, safeCheck, safeClick, StepError } from '../steps.js';
 import { formatDuration, parseDuration } from '../util.js';
 import { ANTI_BOT_TEXT, noFatalErrors, pageText, plain } from './common.js';
 import { label, optBool, optRecord, optStr, type PresetBuilder } from './options.js';
@@ -262,13 +262,13 @@ async function autoFill(form: Locator, ctx: StepContext, email: string, message:
       continue;
     }
     if (a.type === 'checkbox') {
-      if (a.required || /accept|consent|gdpr|privacy|terms|agree|συναιν|αποδέχ|όρους/.test(a.key)) await field.check();
+      if (a.required || /accept|consent|gdpr|privacy|terms|agree|συναιν|αποδέχ|όρους/.test(a.key)) await safeCheck(ctx, field, 'checkbox of the form', ctx.timeoutMs);
       continue;
     }
     if (a.type === 'radio') {
       if (!radioGroups.has(a.name)) {
         radioGroups.add(a.name);
-        await field.check();
+        await safeCheck(ctx, field, 'choice in the form', ctx.timeoutMs);
       }
       continue;
     }

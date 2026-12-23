@@ -4,8 +4,10 @@ import http from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { translateRun } from '../src/alerts/index.js';
+import { buildMessage, translateRun } from '../src/alerts/index.js';
 import { normalizeConfig } from '../src/config.js';
+import { diagnose } from '../src/diagnose.js';
+import { localizeError } from '../src/i18n.js';
 import type { BreakMode } from '../src/demo/shop.js';
 import { Engine } from '../src/engine.js';
 import { renderSites } from '../src/render.js';
@@ -64,6 +66,60 @@ describe('a language per channel, with real checks', () => {
         assert.doesNotMatch(JSON.stringify([journeyName, failedStage, stages.map((s) => [s.name, s.reason, s.error]), hints]), GREEK, `${mode}: ${run.journeyId}`);
         assert.deepEqual(hints.map((h) => h.id), run.hints.map((h) => h.id));
       }
+    }
+  });
+
+  test('the faults and oddities of real WooCommerce shops: every reason and hint is found again for another reader', async () => {
+    const woo = (options = {}) => ({ preset: 'woocommerce', options });
+    const contact = { preset: 'contact-form', options: { path: '/contact/', submit: false } };
+    const cases: [BreakMode, object, string][] = [
+      ['rest-closed', woo(), 'rest-closed'],
+      ['coming-soon', woo(), 'coming-soon'],
+      ['checkout-script', woo(), 'checkout-script'],
+      ['checkout-page', woo(), 'checkout-page'],
+      ['cart-cached', woo(), 'cart-session'],
+      ['cart-lost', woo(), 'cart-storage'],
+      ['order-review-crash', woo(), 'order-locked'],
+      ['no-delivery', woo({ deliverTo: 'CY 3035' }), 'no-delivery'],
+      ['no-delivery', woo(), 'delivery-unsure'],
+      ['none', woo({ deliverTo: 'Limassol' }), 'delivery-option'],
+      ['no-price', woo(), 'out-of-stock'],
+      ['min-order', woo(), 'cart-refused'],
+      ['catalogue', woo(), 'catalogue'],
+      ['points-button-gone', woo(), 'button-missing'],
+      ['payment-hidden', woo(), 'payment-hidden'],
+      ['required-field-everywhere', woo(), 'product-input'],
+      ['side-basket', woo(), 'overlay'],
+      ['redirect-loop', contact, 'redirect-loop'],
+      ['permalinks', contact, 'permalinks'],
+      ['page-gone', contact, 'not-found'],
+      ['wrong-address', contact, 'wrong-address'],
+    ];
+    for (const [mode, journey, hint] of cases) {
+      const [run] = await runWith(mode, [journey], { language: 'el' });
+      assert.equal(run!.hints[0]?.id, hint, `${mode}: ${JSON.stringify(run!.stages)}`);
+      for (const to of ['en', 'es'] as const) {
+        const read = translateRun(run!, 'el', to);
+        assert.deepEqual(read.hints, diagnose(run!, to), `${mode}: the hints as an installation in ${to} writes them`);
+        const kind = run!.status === 'failed' ? 'failure' : 'untested';
+        const { title, text, telegramHtml, emailHtml } = buildMessage(read, kind, to);
+        assert.doesNotMatch(JSON.stringify([title, text, telegramHtml, emailHtml, read.stages.map((s) => [s.name, s.reason, s.error])]), GREEK, `${mode}: ${to}`);
+        // The reason itself is translated when it is shown.
+        const said = run!.stages.map((s) => s.error ?? (s.status === 'not_tested' ? s.reason : undefined)).find(Boolean)!;
+        if (to === 'es') assert.notEqual(localizeError(said, to), said, `${mode}: ${said}`);
+      }
+    }
+  });
+
+  test('the messages about a fault of a real shop, from an installation in each language to a reader of each other one', async () => {
+    for (const language of LANGS) {
+      await withReaders(shop.url, { preset: 'woocommerce' }, language, async (r) => {
+        for (const [mode, event] of [['rest-closed', 'failure'], ['none', 'recovery']] as const) {
+          shop.setMode(mode);
+          const { run, events } = await r.run();
+          assert.deepEqual(events, [event], `${language}: ${mode} ${JSON.stringify(run.stages)}`);
+        }
+      });
     }
   });
 
@@ -142,6 +198,7 @@ const SHOPS = [
     check: (mode: string, options: Record<string, unknown>, language: Language) => checkPrestaShop(mode as 'none', options, { language }),
     broken: ['cart-lost', 'checkout-no-form'],
     login: 'login',
+    noGoods: 'only-downloads',
     optIn: 'createGuest',
     others: /WooCommerce|WordPress|Shopify|OpenCart|fillCheckout/,
   },
@@ -152,6 +209,7 @@ const SHOPS = [
     check: (mode: string, options: Record<string, unknown>, language: Language) => checkOpenCart(3, mode as 'none', options, { language }),
     broken: ['cart-lost', 'checkout-empty'],
     login: 'guest-off',
+    noGoods: 'services',
     optIn: 'fillCheckout',
     others: /WooCommerce|WordPress|Shopify|PrestaShop|createGuest/,
   },
@@ -160,11 +218,16 @@ const SHOPS = [
 for (const s of SHOPS) {
   describe(`${s.preset}: a language per channel`, () => {
     test('healthy, broken and with a login: a stored run reads as if it was made in the language of the reader', async () => {
-      const cases: [string, Record<string, unknown>][] = [['none', {}], ['none', { [s.optIn]: true, expectPayments: ['Viva'] }], [s.login, {}], ...s.broken.map((mode): [string, Record<string, unknown>] => [mode, {}])];
+      const cases: [string, Record<string, unknown>][] = [['none', {}], ['none', { [s.optIn]: true, expectPayments: ['Viva'] }], [s.login, {}], [s.noGoods, { [s.optIn]: true, expectPayments: ['Viva'] }], ...s.broken.map((mode): [string, Record<string, unknown>] => [mode, {}])];
       for (const [mode, options] of cases) {
         const made = {} as Record<Language, RunResult>;
         for (const lang of LANGS) made[lang] = await s.check(mode, options, lang);
-        if (mode !== 'none') assert.ok(made.en.hints.length, `${mode}: a hint to reword`);
+        if (mode === s.noGoods) {
+          // No hint: the reason says what to do. It is stored in English and translated when it is shown.
+          const reason = made.en.stages.map((x) => x.reason ?? '').find((x) => /which is not shipped/.test(x));
+          assert.ok(reason, `${mode}: ${JSON.stringify(made.en.stages)}`);
+          for (const lang of ['el', 'es'] as const) assert.notEqual(localizeError(reason, lang), reason);
+        } else if (mode !== 'none') assert.ok(made.en.hints.length, `${mode}: a hint to reword`);
         for (const from of LANGS) {
           for (const to of LANGS) assert.deepEqual(words(translateRun(made[from], from, to)), words(made[to]), `${mode} ${JSON.stringify(options)}: ${from} -> ${to}`);
           assert.doesNotMatch(JSON.stringify(words(made[from])), s.others, `${mode}: ${from}`);

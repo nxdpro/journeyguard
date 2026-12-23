@@ -1,7 +1,7 @@
 import type { Response } from 'playwright';
 import type { Step, StepContext } from '../types.js';
 import { NotTestedError, safeClick, StepError } from '../steps.js';
-import { chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, oneLine, UNKNOWN_CHECKOUT, unlocked } from './common.js';
+import { chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, oneLine, UNKNOWN_CHECKOUT, unlocked, tick } from './common.js';
 
 /**
  * The Payment stage of the opencart preset with `fillCheckout: true`: a test guest types an address,
@@ -101,7 +101,7 @@ async function guestDetails(ctx: StepContext, guest: Record<string, string>): Pr
   const area = four ? '#form-register' : '#collapse-payment-address';
   if (four) {
     // "Register" is chosen at first, and this button would then create an account.
-    await ctx.page.locator('#input-guest').check({ force: true, timeout: ctx.timeoutMs });
+    await tick(ctx, ctx.page.locator('#input-guest'));
     if (!(await ctx.page.locator('#form-register input[name="account"][value="0"]').isChecked())) throw new NotTestedError(UNKNOWN_CHECKOUT);
   }
   await fill(ctx, area, guest);
@@ -130,7 +130,7 @@ async function delivery(ctx: StepContext): Promise<void> {
   }
   const ways = ctx.page.locator('#collapse-shipping-method input[name="shipping_method"], #form-shipping-method input[name="shipping_method"]');
   if ((await ways.count()) === 0) throw new StepError(NO_DELIVERY);
-  if (!(await ways.evaluateAll((els) => els.some((e) => (e as HTMLInputElement).checked)))) await ways.first().check({ force: true, timeout: ctx.timeoutMs });
+  if (!(await ways.evaluateAll((els) => els.some((e) => (e as HTMLInputElement).checked)))) await tick(ctx, ways.first());
   const { json } = await press(ctx, '#button-shipping-method', /[?&]route=checkout\/shipping_method(?:[./|]|%7C)save\b/i);
   const said = errorTexts(json?.error);
   if (said) throw new NotTestedError(guestRefused(said));

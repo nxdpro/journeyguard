@@ -7,11 +7,15 @@ import { normalizeConfig } from '../../src/config.js';
 import { resolveSites } from '../../src/resolve.js';
 import { Engine } from '../../src/engine.js';
 import type { RunResult } from '../../src/types.js';
+import { withPopup } from './popups.js';
 import * as m from './opencart-markup.js';
 
 /** What can be wrong or different in an OpenCart shop. Most were seen in the lab (lab/opencart/break.sh and variant.sh). */
 export type ShopMode =
   | 'none'
+  // A window over the page, see popups.ts
+  | 'popup'
+  | 'side-cart'
   // Faults
   | 'maintenance'
   | 'home-crash'
@@ -147,7 +151,7 @@ export function startOpenCart(v: m.Version): Promise<OpenCart> {
 
     const send = (status: number, text: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': cookie, ...headers });
-      res.end(text);
+      res.end(withPopup(text, mode));
     };
     const html = (title: string, content: string, status = 200, headers = {}) =>
       send(status, m.page({ v, base, title, menu: has('no-menu') ? [] : [friendly ? `${base}/desktops` : `${base}/index.php?route=product/category&amp;path=20`, '#'] }, content), headers);

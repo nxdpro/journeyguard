@@ -1,6 +1,6 @@
 import type { Step, StepContext } from '../types.js';
 import { locate, NotTestedError, safeClick, StepError } from '../steps.js';
-import { assertNoErrorPage, chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY } from './common.js';
+import { assertNoErrorPage, chooseCountry, fillField, guestRefused, judgePaymentMethods, NO_DELIVERY, tick } from './common.js';
 
 /**
  * The Payment stage of the prestashop preset with `createGuest: true`. PrestaShop puts the payment
@@ -49,7 +49,7 @@ async function fill(ctx: StepContext, area: string, values: Record<string, strin
 /** Ticks the boxes that must be ticked (terms, privacy); offers and newsletters stay as they are. */
 async function acceptRequired(ctx: StepContext, area: string): Promise<void> {
   for (const box of await ctx.page.locator(`${area} input[type=checkbox][required]`).all()) {
-    if (!(await box.isChecked().catch(() => true))) await box.check({ force: true, timeout: ctx.timeoutMs }).catch(() => undefined);
+    await tick(ctx, box).catch(() => undefined);
   }
 }
 

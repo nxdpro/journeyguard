@@ -13,6 +13,38 @@ export const BREAK_MODES = [
   'contact',
   'down',
   'flaky-checkout',
+  'rest-closed',
+  'no-delivery',
+  'popup',
+  'popup-at-once',
+  'coming-soon',
+  'checkout-script',
+  'checkout-page',
+  'cart-cached',
+  'cart-lost',
+  'cart-refused',
+  'redirect-loop',
+  'permalinks',
+  'page-gone',
+  'wrong-address',
+  'no-price',
+  'optional-field-dead',
+  'optional-field-crash',
+  'optional-field-ajax-crash',
+  'button-gone',
+  'coming-soon-classic',
+  'mini-cart-crash',
+  'mini-cart-wrong-page',
+  'blocks-no-payment',
+  'order-review-crash',
+  'order-review-stale',
+  'cart-service-down',
+  'optional-field-dead-polling',
+  'points-button-gone',
+  'steps-no-payment',
+  'steps-review-crash',
+  'payment-hidden',
+  'payment-greek',
   // Not outages, but situations that must not raise false alarms:
   'redirect-to-cart',
   'contact-spam',
@@ -22,6 +54,41 @@ export const BREAK_MODES = [
   'login-required',
   'cookie-banner',
   'firewall',
+  'rest-firewall',
+  'required-field',
+  'required-field-everywhere',
+  'required-field-by-script',
+  'catalogue',
+  'min-order',
+  'delivery-after-address',
+  'delivery-by-area',
+  'popup-closable',
+  'optional-field',
+  'required-field-in-page',
+  'holiday-notice',
+  'blocks',
+  'mini-cart',
+  'order-review-slow',
+  'order-review-firewall',
+  'sold-out-first',
+  'catalogue-snippet',
+  'catalogue-no-price',
+  'no-location',
+  'visitor-abroad',
+  'label-over-field',
+  'words-over-field',
+  'side-basket',
+  'partner-widget',
+  'floating-bar',
+  'steps-checkout',
+  'steps-login-first',
+  'to-checkout',
+  'to-checkout-rest-closed',
+  'to-checkout-blocks',
+  'countdown-notice',
+  'points-line',
+  'delivery-cyprus-only',
+  'delivery-none-abroad',
 ] as const;
 export type BreakMode = (typeof BREAK_MODES)[number];
 
@@ -197,6 +264,68 @@ const CONSENT_BANNER = `<div id="cookie-consent" class="consent-banner" style="d
 b.style.display='block';
 b.addEventListener('click',function(e){var c=e.target.getAttribute('data-choice');if(!c)return;document.cookie='demo_consent='+c+';path=/';b.remove();});})();</script>`;
 
+/**
+ * A pop-up of an unknown plugin over the whole page, a second after it opened. Its X is a bare span, as
+ * such plugins print it; in the broken one the script that should close it is missing.
+ */
+const popup = (delayMs: number, closes: boolean) => `<div id="acme-offer" style="display:none;position:fixed;inset:0;z-index:2147483000;background:rgba(20,20,20,.92);color:#fff;text-align:center;padding-top:22vh">
+<span class="acme-offer-x" style="position:absolute;top:24px;right:32px;font-size:32px;cursor:pointer">&times;</span>
+<p>10% off your first order</p><p><input type="email" placeholder="Your email"> <button type="button">Send me the code</button></p></div>
+<script>setTimeout(function(){document.getElementById('acme-offer').style.display='block';},${delayMs});
+${closes ? "document.querySelector('.acme-offer-x').addEventListener('click',function(){document.getElementById('acme-offer').remove();});" : ''}</script>`;
+
+/** WooCommerce's own page for a shop that is not open yet, in place of every page. */
+const COMING_SOON = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Aegean Coffee Co.</title></head><body class="wp-singular"><div class="wp-site-blocks">
+<div data-block-name="woocommerce/coming-soon" class="wp-block-woocommerce-coming-soon woocommerce-coming-soon-default"><h1 class="wp-block-heading">Aegean Coffee Co. is coming soon</h1><p>Small-batch coffee, roasted in Limassol</p></div></div></body></html>`;
+/** The same page on a classic theme since WooCommerce 11.4: plain markup, no block in it. */
+const COMING_SOON_CLASSIC = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Aegean Coffee Co.</title></head><body class="wp-theme-storefront woocommerce-coming-soon-classic-page">
+<div class="woocommerce-coming-soon-classic woocommerce-coming-soon-classic--entire-site"><header class="woocommerce-coming-soon-classic__header"><a class="woocommerce-coming-soon-classic__login button" href="/wp-login.php">Log in</a></header>
+<main class="woocommerce-coming-soon-classic__content"><h1 class="woocommerce-coming-soon-banner">Aegean Coffee Co. is coming soon</h1><p>Small-batch coffee, roasted in Limassol</p></main></div></body></html>`;
+/** What Apache itself answers when the rules that lead an address to WordPress are gone. */
+const APACHE_404 = `<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
+<html><head><title>404 Not Found</title></head><body><h1>Not Found</h1><p>The requested URL was not found on this server.</p><hr><address>Apache/2.4.71 (Debian) Server at shop.test Port 80</address></body></html>`;
+/** The address of a test copy that is gone; ".invalid" can never be a real one. */
+const OLD_ADDRESS = 'http://staging.aegean-coffee.invalid';
+const MIN_ORDER = 'The minimum order is 50,00&nbsp;€. Your cart is at 8,90&nbsp;€: please add more products.';
+const SERVICE_DOWN = 'The delivery service does not answer. Please try again later.';
+const HOLIDAY = '<ul class="woocommerce-error" role="alert"><li>We are on holiday until 7 January: orders are sent after that.</li></ul>';
+/** A notice in the style of an error that never stands still. */
+const COUNTDOWN = `<ul class="woocommerce-error" role="alert"><li>Order in the next <span id="cd">599</span> seconds for delivery tomorrow.</li></ul>
+<script>setInterval(function(){var c=document.getElementById('cd');c.textContent=Number(c.textContent)-1;},300);</script>`;
+/** "12 people are looking at this": asks the shop again and again, whatever the visitor does. */
+const VIEWERS = `<p><span id="vw">12</span> people are looking at this</p><script>setInterval(function(){fetch('/wp-admin/admin-ajax.php',{method:'POST',body:new URLSearchParams({action:'acme_viewers',product_id:'11'})}).then(function(){document.getElementById('vw').textContent=String(Math.round(Math.random()*20));}).catch(function(){});},900);</script>`;
+/** The bar of the theme OceanWP: a second form above the product, hidden until the page is scrolled past the first one. */
+const floatingBar = (p: Product) => `<style>.owp-floating-bar{position:fixed;top:0;left:0;width:100%;height:0;z-index:9999;opacity:0;visibility:hidden}.owp-floating-bar.show{height:auto;opacity:1;visibility:visible}</style>
+<div class="owp-floating-bar"><div class="right"><form action="/?add-to-cart=${p.id}" class="cart" method="post"><input type="number" name="quantity" value="1" min="1"><button type="submit" name="add-to-cart" value="${p.id}" class="floating_add_to_cart_button button alt">Add to cart</button></form></div></div>
+<script>addEventListener('scroll',function(){document.querySelector('.owp-floating-bar').classList.toggle('show',scrollY>100);});</script>`;
+/** The product form sent by a script, as many themes do; the page itself stays as it is. */
+const AJAX_ADD = `<script>document.querySelector('form.cart').addEventListener('submit',function(e){e.preventDefault();var b=this.querySelector('.single_add_to_cart_button');
+fetch('/?wc-ajax=add_to_cart',{method:'POST',body:new URLSearchParams({product_id:b.value,quantity:'1'})}).then(function(r){return r.json()}).then(function(){b.insertAdjacentHTML('afterend','<a class="added_to_cart" href="/cart/">View cart</a>');}).catch(function(){});});</script>`;
+/** The small cart of a block theme: it slides open on the product page after the click and lists the cart's rows. */
+const MINI_CART = `<div class="wc-block-components-drawer__screen-overlay"><div class="wc-block-mini-cart__drawer wc-block-components-drawer"><div class="wc-block-mini-cart__products-table"><table class="wc-block-cart-items wc-block-mini-cart-items"><tbody><tr class="wc-block-cart-items__row"><td>Espresso Blend 250g</td></tr></tbody></table></div></div></div>`;
+/** What the block checkout does by itself after it opened: it tells the shop the chosen payment method and asks for the totals. */
+const TOTALS_UPDATE = `<script>setTimeout(function(){fetch('/wp-json/wc/store/v1/checkout?__experimental_calc_totals=true&_locale=site',{method:'POST',headers:{'content-type':'application/json','X-HTTP-Method-Override':'PUT'},body:'{"payment_method":"stripe"}'}).catch(function(){});},700);</script>`;
+/** The classic checkout's script: a grey sheet over the order button until the shop has answered. */
+const ORDER_REVIEW = `<style>#payment{position:relative}.blockUI.blockOverlay{position:absolute;inset:0;background:#fff;opacity:.6;z-index:1000;cursor:wait}</style>
+<script>(function(){var p=document.getElementById('payment');p.insertAdjacentHTML('beforeend','<div class="blockUI" style="display:none"></div><div class="blockUI blockOverlay"></div>');
+fetch('/?wc-ajax=update_order_review',{method:'POST',body:'security=1'}).then(function(r){if(!r.ok)throw 0;p.querySelectorAll('.blockUI').forEach(function(e){e.remove();});}).catch(function(){});})();</script>`;
+const FLOATING = `<style>.form-row{position:relative;margin:12px 0}form.checkout .form-row>label,.fl-ph{position:absolute;inset:0;z-index:3;margin:0;padding:8px 12px;cursor:text}</style>`;
+/** A basket that slides over the checkout. Its only X takes the product out of the cart. */
+const SIDE_BASKET = `<div id="xo-basket" style="display:none;position:fixed;inset:0;background:#fff;z-index:99999;padding:60px"><h3>Your basket</h3><p>Espresso Blend 250g <button type="button" class="remove" aria-label="Remove this item">&times;</button></p><p><button type="button" class="xo-close">Continue to checkout</button></p></div>
+<script>setTimeout(function(){document.getElementById('xo-basket').style.display='block';},900);document.querySelector('#xo-basket .xo-close').onclick=function(){document.getElementById('xo-basket').remove();};
+document.querySelector('#xo-basket .remove').onclick=function(){document.cookie='demo_cart=0;path=/';location.reload();};</script>`;
+const CART_REFUSED = '<div class="woocommerce"><div class="woocommerce-notices-wrapper"></div><p>There are some issues with the items in your cart. Please go back to the cart page and resolve these issues before checking out.</p><p><a class="button wc-backward" href="/cart/">Return to cart</a></p></div>';
+
+/** The checkout as the plugin Multi-Step Checkout prints it: every step is in the page, one is shown. */
+const stepsCheckout = (methods: string, loginFirst: boolean) => `<style>.wpmc-step-item{display:none!important}.wpmc-step-item.current{display:block!important}#payment{position:relative}</style><div class="woocommerce"><div class="wpmc-steps-wrapper">
+${loginFirst ? `<div class="wpmc-step-item wpmc-step-login current">${LOGIN_FORM.replace('display:none', '')}</div>` : ''}<form name="checkout" method="post" class="checkout woocommerce-checkout" action="/order/">
+<div class="wpmc-step-item wpmc-step-billing${loginFirst ? '' : ' current'}"><p class="form-row"><label for="billing_email">Email address</label><input id="billing_email" name="billing_email" type="email"></p></div>
+<div class="wpmc-step-item wpmc-step-review"><table><tr class="cart_item"><td>Espresso Blend 250g</td></tr></table></div>
+<div class="wpmc-step-item wpmc-step-payment"><div id="payment" class="woocommerce-checkout-payment">${methods}<div class="form-row place-order"><button type="submit" class="button alt" id="place_order" value="Place order">Place order</button></div></div></div></form>
+<div class="wpmc-nav-wrapper"><button id="wpmc-next" class="button alt" type="button">Next</button></div></div></div>
+<script>document.getElementById('wpmc-next').addEventListener('click',function(){var a=[].slice.call(document.querySelectorAll('.wpmc-step-item')),i=a.findIndex(function(s){return s.classList.contains('current')});if(a[i+1]){a[i].classList.remove('current');a[i+1].classList.add('current');}});</script>`;
+const NO_METHODS_GREEK = '<ul class="wc_payment_methods payment_methods methods" aria-label="Μέθοδοι πληρωμής" data-preselected="no"><li><div class="woocommerce-info" role="status">Λυπούμαστε, φαίνεται πως δεν υπάρχει καμία διαθέσιμη εναλλακτική μέθοδος πληρωμής.</div></li></ul>';
+
 function layout(title: string, body: string, bodyClass = 'woocommerce-js'): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} – Aegean Coffee Co.</title><meta name="generator" content="WordPress 6.8">
@@ -316,15 +445,32 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
     pending.add(timer);
   };
 
+  /** Product options as add-on plugins print them: a text the customer has to write. */
+  const customerField = (p: Product): string => {
+    const first = p === PRODUCTS[0];
+    const browserChecks = mode === 'required-field' && first;
+    if (mode.startsWith('optional-field')) return '<p><label>Gift message (optional) <input type="text" name="gift_message" value=""></label></p>';
+    if (mode === 'required-field-in-page') {
+      return `<div class="wc-pao-addon-container"><label for="addon-label">Name on the label <em class="required">*</em></label> <input type="text" id="addon-label" name="addon-label"><span class="addon-error"></span></div>
+<script>addEventListener('submit',function(e){if(!document.getElementById('addon-label').value){e.preventDefault();document.querySelector('.addon-error').textContent='Please fill in this field';}});</script>`;
+    }
+    if (!browserChecks && mode !== 'required-field-everywhere' && !(mode === 'required-field-by-script' && first)) return '';
+    return `<div class="wc-pao-addon-container"><label for="addon-label">Name on the label <em class="required">*</em></label> <input type="text" id="addon-label" name="addon-label"${browserChecks ? ' required' : ''}></div>`;
+  };
+  const productForm = (p: Product) =>
+    `<form class="cart" method="post" action="/?add-to-cart=${p.id}"><input type="number" name="quantity" value="1" min="1">${customerField(p)}<button type="submit" name="add-to-cart" value="${p.id}" class="single_add_to_cart_button button alt">Add to cart</button></form>`;
+
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://demo');
     const path = url.pathname;
     const html = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
-      res.end(mode === 'cookie-banner' ? body.replace('</body>', `${CONSENT_BANNER}</body>`) : body);
+      const extra =
+        mode === 'cookie-banner' ? CONSENT_BANNER : mode === 'popup' ? popup(1_000, false) : mode === 'popup-closable' ? popup(1_000, true) : mode === 'popup-at-once' ? popup(0, false) : '';
+      res.end(extra ? body.replace('</body>', `${extra}</body>`) : body);
     };
-    const json = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json' });
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(JSON.stringify(body));
     };
 
@@ -341,6 +487,55 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
         { server: 'cloudflare' },
       );
     }
+    if (mode === 'coming-soon' && !path.startsWith('/wp-')) return html(200, COMING_SOON);
+    if (mode === 'coming-soon-classic' && !path.startsWith('/wp-')) return html(200, COMING_SOON_CLASSIC);
+    const wcAjax = req.method === 'POST' ? url.searchParams.get('wc-ajax') : null;
+    if (wcAjax === 'add_to_cart') {
+      if (mode === 'optional-field-ajax-crash') return html(500, CRITICAL_ERROR);
+      if (mode === 'countdown-notice') return void setTimeout(() => json(200, { fragments: {} }, { 'set-cookie': `demo_cart=${cartCount(req) + 1}; Path=/; SameSite=Lax` }), 1_200);
+      return void setTimeout(() => json(200, { fragments: {}, cart_hash: 'x' }, { 'set-cookie': `demo_cart=${cartCount(req) + 1}; Path=/; SameSite=Lax` }), 1_200);
+    }
+    if (wcAjax === 'update_order_review') {
+      if (mode === 'order-review-crash' || mode === 'steps-review-crash') return html(500, CRITICAL_ERROR);
+      if (mode === 'order-review-stale') return html(403, '-1');
+      if (mode === 'order-review-firewall') return html(403, '<h1>403 Forbidden</h1>');
+      return void setTimeout(() => json(200, { result: 'success' }), 5_000);
+    }
+    if (path !== '/' && !path.startsWith('/wp-content/')) {
+      if (mode === 'permalinks') return html(404, APACHE_404);
+      if (mode === 'redirect-loop' && !path.startsWith('/wp-json/')) return html(301, '', { location: path });
+      // WordPress sends every visitor to the address it has in its settings.
+      if (mode === 'wrong-address' && !path.startsWith('/wp-json/')) return html(301, '', { location: `${OLD_ADDRESS}${path}` });
+    }
+    // A firewall in front of the shop turns the monitor's requests away with a page of its own.
+    if (mode === 'rest-firewall' && path === '/wp-json/wc/store/v1/cart') return html(403, '<h1>403 Forbidden</h1>');
+    if ((mode === 'rest-closed' || mode === 'to-checkout-rest-closed') && path.startsWith('/wp-json/') && path !== '/wp-json/wc/store/v1/products') {
+      return json(401, { code: 'rest_login_required', message: 'REST API restricted to authenticated users.', data: { status: 401 } });
+    }
+    if (mode === 'sold-out-first' && path.startsWith('/wp-json/')) return json(401, { code: 'rest_login_required', message: 'REST API restricted to authenticated users.', data: { status: 401 } });
+    // A block theme with Greek addresses: the English ones do not exist.
+    const miniCart = mode.startsWith('mini-cart');
+    if (miniCart && (path === '/cart/' || path === '/checkout/')) return html(404, layout('Not found', '<h1>Page not found</h1>'));
+    // Shops that lead straight to the checkout; it has a Greek address, and the English one does not exist.
+    const toCheckout = mode.startsWith('to-checkout');
+    if (path === '/wp-admin/admin-ajax.php') return json(200, { viewers: 12 });
+    if (toCheckout && path === '/checkout/') return html(404, layout('Not found', '<h1>Page not found</h1>'));
+    if (toCheckout && path === '/cart/') return html(302, '', { location: '/tameio/' });
+    if (toCheckout && path === '/tameio/') {
+      if (!cartCount(req)) return html(200, layout('Καλάθι', '<h1>Καλάθι</h1><p class="cart-empty woocommerce-info">Το καλάθι σας είναι άδειο.</p>'));
+      const review = `<table class="shop_table woocommerce-checkout-review-order-table"><tr class="cart_item"><td>${PRODUCTS[0]!.name}</td></tr></table>`;
+      const form = mode === 'to-checkout-blocks' ? LOGIN_CHECKOUTS['offered-blocks']! : LOGIN_CHECKOUTS.offered!.replace('<div id="payment"', `${review}<div id="payment"`);
+      return html(200, layout('Ταμείο', `<h1>Ταμείο</h1>${form}`, 'page woocommerce-checkout woocommerce-page'));
+    }
+    if (path === '/my-account/') return html(200, layout('My account', LOGIN_FORM.replace('display:none', '')));
+    if (path === '/privacy-policy/') return html(200, layout('Privacy policy', `<div data-block-name="woocommerce/store-notices" class="wc-block-store-notices woocommerce alignwide wp-block-woocommerce-store-notices">${NOTICES}</div><h1>Privacy policy</h1><p>We only keep what we need to send your order.</p>`));
+    if (miniCart && path === '/tameio/') return html(200, layout('Ταμείο', `<h1>Ταμείο</h1>${LOGIN_CHECKOUTS['offered-blocks']}`));
+    if (miniCart && path === '/kalathi/') {
+      if (mode === 'mini-cart-crash') return html(500, CRITICAL_ERROR);
+      const checkout = mode === 'mini-cart-wrong-page' ? '/privacy-policy/' : '/tameio/';
+      return html(200, layout('Καλάθι', `<h1>Καλάθι</h1><div class="wp-block-woocommerce-cart"><div class="wc-block-cart"><table class="wc-block-cart-items"><tbody><tr class="wc-block-cart-items__row"><td>${PRODUCTS[0]!.name}</td></tr></tbody></table><div class="wc-block-cart__submit-container"></div></div></div>
+<script>setTimeout(function(){document.querySelector('.wc-block-cart__submit-container').innerHTML='<a class="wc-block-cart__submit-button" href="${checkout}">Προχωρήστε στο ταμείο</a>';},400);</script>`));
+    }
     if (path.startsWith('/__fixtures/')) return html(200, '<!doctype html><title>fixture</title>');
 
     if (path === '/wp-content/plugins/woocommerce/assets/css/woocommerce.css') {
@@ -350,8 +545,15 @@ export function startDemoShop(port = 0, initial: BreakMode = 'none', host = '127
     if (req.method === 'POST' && url.searchParams.has('add-to-cart')) {
       const p = PRODUCTS.find((x) => String(x.id) === url.searchParams.get('add-to-cart'));
       if (!p) return html(400, 'bad product');
+      if (mode === 'optional-field-crash') return html(500, CRITICAL_ERROR);
       // "Redirect to the cart page after successful addition" is a common WooCommerce setting.
-      const location = mode === 'redirect-to-cart' ? '/cart/?added=1' : `/product/${p.slug}/?added=1`;
+      const fieldOf = mode === 'required-field-everywhere' || (mode === 'required-field-by-script' && p === PRODUCTS[0]);
+      if (fieldOf || mode === 'cart-refused') return html(200, layout(p.name, `<ul class="woocommerce-error" role="alert"><li>${fieldOf ? '"Name on the label" is a required field.' : 'Sorry, this product cannot be purchased.'}</li></ul>${productForm(p)}`));
+      if (mode === 'cart-lost') {
+        res.writeHead(302, { location: `/product/${p.slug}/?added=1` });
+        return res.end();
+      }
+      const location = mode === 'to-checkout' || mode === 'to-checkout-rest-closed' ? '/tameio/' : mode === 'redirect-to-cart' ? '/cart/?added=1' : `/product/${p.slug}/?added=1`;
       res.writeHead(302, { location, 'set-cookie': `demo_cart=${cartCount(req) + 1}; Path=/; SameSite=Lax` });
       return res.end();
     }
@@ -380,6 +582,11 @@ b.addEventListener('click',function(e){if(b.classList.contains('disabled'))e.pre
     }
 
     if (path === '/') {
+      if (mode === 'wrong-address') {
+        const files = ['themes/storefront/style.css', 'themes/storefront/assets/css/base/icons.css', 'plugins/woocommerce/assets/client/blocks/wc-blocks.css'];
+        return html(200, layout('Home', `${files.map((f) => `<link rel="stylesheet" href="${OLD_ADDRESS}/wp-content/${f}">`).join('')}<h1>Freshly roasted in the Aegean</h1>`));
+      }
+      if (mode === 'partner-widget') return html(200, layout('Home', '<h1>Freshly roasted in the Aegean</h1><script src="http://reviews-partner.invalid/wp-content/plugins/stars/widget.js" async></script>'));
       return html(200, layout('Home', `<div class="hero"><h1>Freshly roasted in the Aegean</h1><p>Small-batch coffee, shipped across Greece and Cyprus.</p><a class="button" href="/shop/">Shop now</a></div>${productList()}`, 'home woocommerce-js'));
     }
     if (path === '/shop/') return html(200, layout('Shop', `<h1>Shop</h1>${productList()}`));
@@ -389,15 +596,41 @@ b.addEventListener('click',function(e){if(b.classList.contains('disabled'))e.pre
         PRODUCTS.map((p) => ({
           id: p.id,
           name: p.name,
-          permalink: `http://${req.headers.host}/product/${p.slug}/`,
+          permalink: `${mode === 'wrong-address' ? OLD_ADDRESS : `http://${req.headers.host}`}/product/${p.slug}/`,
           type: 'simple',
-          is_purchasable: true,
+          is_purchasable: mode !== 'catalogue' && mode !== 'no-price' && mode !== 'catalogue-no-price',
           is_in_stock: p.inStock,
-          prices: { price: mode === 'free-order' ? '0' : p.price.replace(/\D/g, '') },
+          prices: { price: mode === 'free-order' || mode === 'no-price' || mode === 'catalogue-no-price' ? '0' : p.price.replace(/\D/g, '') },
+          price_html: mode === 'no-price' ? '' : mode === 'catalogue-no-price' ? '<a href="/my-account/">Log in to see prices</a>' : `<span class="woocommerce-Price-amount amount">${p.price}</span>`,
         })),
       );
     }
-    if (path === '/wp-json/wc/store/v1/cart') return json(200, { items_count: cartCount(req), items: [], needs_payment: mode !== 'free-order' });
+    if (path === '/wp-json/wc/store/v1/cart' || path === '/wp-json/wc/store/v1/cart/update-customer') {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      req.on('end', () => {
+        const address = { country: mode === 'no-location' ? '' : mode === 'visitor-abroad' ? 'US' : mode === 'delivery-none-abroad' ? 'DE' : mode === 'delivery-cyprus-only' ? 'GR' : 'CY', postcode: '', ...(body ? (JSON.parse(body) as { shipping_address?: object }).shipping_address : {}) };
+        if (body && req.headers.nonce !== 'demo-nonce') return json(401, { code: 'woocommerce_rest_missing_nonce', message: 'Missing the Nonce header.' });
+        const n = cartCount(req);
+        const offered =
+          mode === 'no-delivery' || mode === 'delivery-none-abroad' ? false : mode === 'no-location' || mode === 'delivery-cyprus-only' || mode === 'visitor-abroad' ? address.country === 'CY' : mode === 'delivery-after-address' ? address.postcode !== '' : mode === 'delivery-by-area' ? address.postcode === '3035' : true;
+        json(
+          200,
+          {
+            items_count: n,
+            items: [],
+            needs_payment: mode !== 'free-order',
+            needs_shipping: n > 0,
+            has_calculated_shipping: n > 0,
+            shipping_address: address,
+            shipping_rates: n > 0 ? [{ package_id: 0, destination: address, shipping_rates: offered ? [{ rate_id: 'flat_rate:1', name: 'Courier delivery' }] : [] }] : [],
+            errors: n > 0 && mode === 'min-order' ? [{ code: 'min_order', message: MIN_ORDER }] : n > 0 && mode === 'cart-service-down' ? [{ code: 'error', message: SERVICE_DOWN }] : [],
+          },
+          { nonce: 'demo-nonce' },
+        );
+      });
+      return;
+    }
 
     const productMatch = /^\/product\/([a-z0-9-]+)\/$/.exec(path);
     if (productMatch) {
@@ -406,15 +639,25 @@ b.addEventListener('click',function(e){if(b.classList.contains('disabled'))e.pre
       const notice = url.searchParams.has('added')
         ? `<div class="woocommerce-message" role="alert"><a href="/cart/" class="button wc-forward">View cart</a> “${p.name}” has been added to your cart.</div>`
         : '';
-      const brokenButton = mode === 'add-to-cart';
-      const form = `<form class="cart" method="post" action="/?add-to-cart=${p.id}"><input type="number" name="quantity" value="1" min="1">
+      if (mode === 'catalogue' || mode === 'no-price') return html(200, layout(p.name, `<div class="product"><h1 class="product_title">${p.name}</h1></div>`));
+      const page = (inner: string) => html(200, layout(p.name, `<div class="product"><div class="summary entry-summary"><h1 class="product_title">${p.name}</h1>${inner}<div class="product_meta">Category: <a href="/shop/">Coffee</a></div></div></div>`));
+      if (mode === 'catalogue-snippet') return page('<a href="/my-account/">Login to see prices</a>');
+      // The button is lost; the wish list next to it asks for an account in every shop.
+      if (mode === 'button-gone') return page(`<p class="price">${p.price}</p><div class="yith-add-to-wishlist"><a href="/my-account/">Add to wishlist</a></div>`);
+      const points = '<p class="acme-points">Earn 14 points: <a href="/my-account/">log in or join the club</a></p>';
+      if (mode === 'points-button-gone') return page(`<p class="price">${p.price}</p>${points}`);
+      if (mode === 'sold-out-first' && p === PRODUCTS[0]) return page(`<p class="price">${p.price}</p><p class="stock out-of-stock">Out of stock</p>`);
+      const brokenButton = mode === 'add-to-cart' || mode.startsWith('optional-field-dead');
+      const after = `${mode === 'holiday-notice' || mode === 'countdown-notice' || mode === 'optional-field-ajax-crash' ? AJAX_ADD : ''}${mode === 'optional-field-dead-polling' ? VIEWERS : ''}${mode === 'points-line' ? points : ''}${mode.startsWith('mini-cart') ? `<script>var wc_add_to_cart_params={"cart_url":"/kalathi/"};</script>${notice ? MINI_CART : ''}` : ''}`;
+      const form = `<form class="cart" method="post" action="/?add-to-cart=${p.id}"><input type="number" name="quantity" value="1" min="1">${customerField(p)}<label><input type="checkbox" name="gift-wrap" value="1"> Gift wrap</label>
 <button type="${brokenButton ? 'button' : 'submit'}" name="add-to-cart" value="${p.id}" class="single_add_to_cart_button button alt">Add to cart</button></form>
 ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').addEventListener('click',function(){ wc_add_to_cart_variation_params.ajax_url; });</script>` : ''}`;
-      return html(200, layout(p.name, `${notice}<div class="product"><div class="thumb" style="height:240px"></div><h1 class="product_title">${p.name}</h1><p class="price">${p.price}</p>${form}</div>`));
+      return html(200, layout(p.name, `${mode === 'holiday-notice' ? HOLIDAY : mode === 'countdown-notice' ? COUNTDOWN : mode === 'floating-bar' ? floatingBar(p) : ''}${notice}<div class="product"><div class="thumb" style="height:240px"></div><h1 class="product_title">${p.name}</h1><p class="price">${p.price}</p>${form}</div>${after}`));
     }
 
     if (path === '/cart/') {
-      const n = cartCount(req);
+      // A page cache hands everyone the empty cart of the first visitor.
+      const n = mode === 'cart-cached' ? 0 : cartCount(req);
       if (!n) return html(200, layout('Cart', '<h1>Cart</h1><p class="cart-empty woocommerce-info">Your cart is currently empty.</p><a class="button" href="/shop/">Return to shop</a>'));
       const added = url.searchParams.has('added')
         ? '<div class="woocommerce-message" role="alert"><a href="/shop/" class="button wc-forward">Continue shopping</a> Product has been added to your cart.</div>'
@@ -431,6 +674,18 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
 
     if (path === '/checkout/') {
       if (mode === 'checkout') return html(500, CRITICAL_ERROR);
+      if (mode === 'min-order' || mode === 'cart-service-down') return html(200, layout('Checkout', `<h1>Checkout</h1>${CART_REFUSED}`));
+      if (mode === 'checkout-page') return html(200, layout('Privacy policy', `${SEARCH_WIDGET}<h1>Privacy policy</h1><p>We only keep what we need to send your order.</p>`));
+      if (mode === 'blocks' || mode === 'blocks-no-payment') {
+        const form = LOGIN_CHECKOUTS['offered-blocks']!;
+        const body = mode === 'blocks' ? form : form.replace(/(<div class="wc-block-checkout__payment-method">)[\s\S]*?<\/div>/, '$1<div class="wc-block-checkout__no-payment-methods-notice">There are no payment methods available.</div></div>');
+        return html(200, layout('Checkout', `<h1>Checkout</h1>${body}${TOTALS_UPDATE}`));
+      }
+      if (mode === 'rest-closed' || mode === 'rest-firewall') return html(200, layout('Checkout', `<h1>Checkout</h1>${LOGIN_CHECKOUTS['offered-blocks']}`));
+      // A half-finished update: the block's place on the page is there, the script that fills it is not.
+      if (mode === 'checkout-script') {
+        return html(200, layout('Checkout', '<h1>Checkout</h1><div data-block-name="woocommerce/checkout" class="wp-block-woocommerce-checkout wc-block-checkout is-loading"></div><script src="/wp-content/plugins/woocommerce/assets/client/blocks/checkout-frontend.js?ver=1"></script>'));
+      }
       // Fails every other visit, like an overloaded server.
       if (mode === 'flaky-checkout' && checkoutHits++ % 2 === 0) return html(500, CRITICAL_ERROR);
       if (mode === 'cart-session' || !cartCount(req)) {
@@ -447,15 +702,20 @@ ${brokenButton ? `<script>document.querySelector('.single_add_to_cart_button').a
           ? ''
           : mode === 'payment'
           ? '<ul class="wc_payment_methods payment_methods methods"><li class="woocommerce-notice woocommerce-notice--info woocommerce-info">Sorry, it seems that there are no available payment methods. Please contact us if you require assistance.</li></ul>'
+          : mode === 'payment-greek' || mode === 'steps-no-payment'
+          ? NO_METHODS_GREEK
           : `<ul class="wc_payment_methods payment_methods methods">${classicPayments(payments)}</ul>`;
+      if (mode.startsWith('steps-')) return html(200, layout('Checkout', `<h1>Checkout</h1>${stepsCheckout(methods, mode === 'steps-login-first')}${mode === 'steps-review-crash' ? ORDER_REVIEW : ''}`));
       return html(
         200,
         layout(
           'Checkout',
           `<h1>Checkout</h1><form name="checkout" method="post" class="checkout woocommerce-checkout" action="/order/">
 <label for="billing_first_name">First name</label><input id="billing_first_name" name="billing_first_name">
-<label for="billing_email">Email address</label><input id="billing_email" name="billing_email" type="email">
-<div id="payment" class="woocommerce-checkout-payment">${methods}<button type="submit" class="button alt" name="woocommerce_checkout_place_order" id="place_order" value="Place order">Place order</button></div></form>`,
+<p class="form-row"><label for="billing_email">Email address</label><span class="woocommerce-input-wrapper"><input id="billing_email" name="billing_email" type="email">${mode === 'words-over-field' ? '<span class="fl-ph">Your email</span>' : ''}</span></p>
+<div id="payment" class="woocommerce-checkout-payment"${mode === 'payment-hidden' ? ' style="display:none"' : ''}>${methods}<button type="submit" class="button alt" name="woocommerce_checkout_place_order" id="place_order" value="Place order">Place order</button></div></form>${
+            mode.startsWith('order-review') ? ORDER_REVIEW : mode === 'side-basket' ? SIDE_BASKET : mode === 'label-over-field' || mode === 'words-over-field' ? FLOATING : ''
+          }`,
         ),
       );
     }
@@ -521,7 +781,7 @@ customElements.define('pay-button',class extends HTMLElement{connectedCallback()
       );
     }
 
-    if (path === '/contact/') {
+    if (path === '/contact/' && mode !== 'page-gone') {
       // A hidden newsletter popup and a visible newsletter bar come before the real form, and an
       // invisible reCAPTCHA v3 badge sits on the page, as on many WordPress sites.
       return html(

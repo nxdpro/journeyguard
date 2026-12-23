@@ -39,7 +39,7 @@ export interface PaymentChange {
 
 /** What the checks of one journey remember about the payment methods of the shop (in state.json). */
 export interface PaymentMemory {
-  /** The product in the cart: shops offer some methods for some products only. */
+  /** The product in the cart, and the address when the owner named one: shops offer some methods for some of them only. */
   cart: string;
   seen: RememberedMethod[];
   /** Methods the owner was told about, and until when nothing more is said about them. backSince: every check since then found it again. */

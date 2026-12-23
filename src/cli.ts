@@ -31,6 +31,17 @@ const green = c(32);
 const yellow = c(33);
 const cyan = c(36);
 
+/** The break modes of the demo shop, in lines that fit a terminal. */
+function breakModes(): string {
+  const lines = [''];
+  for (const mode of BREAK_MODES.filter((m) => m !== 'none')) {
+    const line = lines[lines.length - 1]!;
+    if (line && line.length + mode.length > 80) lines.push(mode);
+    else lines[lines.length - 1] = line ? `${line}, ${mode}` : mode;
+  }
+  return lines.map((line, i) => `${' '.repeat(24)}${line}${i < lines.length - 1 ? ',' : ''}`).join('\n');
+}
+
 const HELP = `${bold('JourneyGuard')} v${VERSION} — monitors the journeys that make you money.
 
 ${bold('Usage')}
@@ -63,7 +74,8 @@ ${bold('Options')}
   --lang <en|el|es>     Language of the results, the demo and the guided setup (check: el for .gr/.cy sites by default)
   --send-test-message   check: really send the contact form (by default it is only filled in)
   --allow-no-password   Allow serving the dashboard on a public address without a password
-  --break <mode>        Demo failure: ${BREAK_MODES.filter((m) => m !== 'none').join(', ')}
+  --break <mode>        demo: what is wrong with the shop. Faults, and healthy oddities that must not raise an alarm:
+${breakModes()}
   -y, --yes             init: no questions, use defaults
   -h, --help            Show help
   -v, --version         Show version
@@ -686,7 +698,7 @@ function testMessage(site: ResolvedSite, lang: Lang): AlertMessage {
 async function cmdDemo(values: Values): Promise<number> {
   const mode = (values.break as BreakMode | undefined) ?? 'checkout';
   if (!BREAK_MODES.includes(mode)) {
-    console.error(`Unknown --break mode. Use one of: ${BREAK_MODES.join(', ')}`);
+    console.error(`Unknown --break mode. Use one of:\n${breakModes()}`);
     return 2;
   }
   const shop = await startDemoShop(0, 'none');
@@ -725,7 +737,7 @@ async function cmdDemo(values: Values): Promise<number> {
   const demoHost = (values.host as string | undefined) ?? '127.0.0.1';
   const port = await listen(server, demoHost, config.settings.dashboard.port).catch(() => listen(server, demoHost, 0));
   console.log(`\n${bold(demo.dashboard)} ${cyan(`http://localhost:${port}`)}   ${dim(demo.stop)}`);
-  console.log(dim(`${demo.toggle}: ${shop.url}/__demo/break?mode=none|${BREAK_MODES.filter((m) => m !== 'none').join('|')}`));
+  console.log(dim(`${demo.toggle}: ${shop.url}/__demo/break?mode=none|checkout|…  (journeyguard --help)`));
   const stop = async () => {
     server.close();
     await shop.close();
