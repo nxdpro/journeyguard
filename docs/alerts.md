@@ -280,6 +280,8 @@ Any SMTP server. The screenshot is embedded in the email.
 
 A recipient that comes from a variable has to be set, or the file does not load. One that may be missing is written with an empty default: `to: [owner@example.com, "${SECOND_RECIPIENT:-}"]`.
 
+Write each address alone or as `Name <address>`, in a list as above or with a comma between two of them. An entry that is not one address as it is written, such as two addresses without a comma (also on two lines without a dash) or words after an address, still gets its message at every address in it. `journeyguard validate`, `run` and `start` name the entry in a warning and say how to write it.
+
 ## Webhook
 
 POSTs JSON to any URL, for n8n, Make, Zapier, PagerDuty bridges or your own systems:

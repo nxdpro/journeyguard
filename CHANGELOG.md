@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- Updated dependencies: nodemailer 11.4.1 and Playwright 1.66.1, which brings a newer Chromium.
+
+### Fixed
+- Email alerts: two addresses under `to:` with no comma between them, also on two lines without a dash, reached only the first one, and nobody was told. Every address in such an entry gets the message now, and `validate`, `run` and `start` name the entry in a warning and say how to write it. The same for words after an address, an address in quotation marks, and a `from:` written like that: the mail library that comes with this version refuses such entries, and JourneyGuard keeps sending to the addresses in them.
+
 ## [0.3.0] - 2026-12-23
 
 PrestaShop and OpenCart shops can be checked too, each client of an agency can get the alerts of their own site only, and you are told when a payment method disappears from a WooCommerce checkout. A `journeyguard.yml` from 0.2.0 keeps working; the few cases in which it needs a look come first.

@@ -7,6 +7,7 @@ import { STEP_ACTIONS } from './types.js';
 import { closest, deepInterpolate, isPrivateHost, looksSecret, parseDuration, quoted, repeated } from './util.js';
 import { addressNotes, PRESET_NAMES, PRESET_OPTIONS, optInElsewhere, uselessOptions } from './presets/index.js';
 import { destinationKey } from './alerts/routing.js';
+import { readAddresses } from './alerts/addresses.js';
 import { FEW_FREE_MINUTES, freeMinutes, hoursText, isTimeZone, looksSwapped, looksSwappedQuiet, parseQuietHours, parseRemindEvery, parseWindow, windowLength, windowText, quietRange } from './timewindow.js';
 import { VERSION } from './version.js';
 
@@ -242,6 +243,62 @@ function isTooDeep(a: unknown): boolean {
   return Array.isArray(a) || (isObject(a) && isEmpty(a.type) && Object.values(a).flat().some((v) => isObject(v)));
 }
 
+/** "a", "a and b", "a, b and c". */
+const listed = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : String(items[0]));
+
+/**
+ * Names what stands under "from:" and "to:" and is not an email address as it is written: two addresses without a
+ * comma (also on two lines without a dash), words after an address, an address in quotation marks. Up to 0.3.0 the
+ * mail library sent to the first address in such an entry and said nothing; the one in use now refuses the entry.
+ * A file from before has to keep telling the same people, so the addresses in the entry are used (see sendEmail),
+ * and the owner learns here how to write them.
+ */
+function warnAddresses(a: Record<string, unknown>, where: string, warnings: string[], rawAlert: unknown): void {
+  const raw = isObject(rawAlert) ? rawAlert : {};
+  // What a variable holds is never repeated, only its name. Neither is what may be the address of a server that
+  // got under the wrong key: there is a password in it.
+  const isHidden = (value: unknown, rawValue: unknown) => variableIn(rawValue) !== undefined || typeof value === 'object' || looksSecret(String(value));
+  const shown = (value: unknown, rawValue: unknown, text: string, otherwise: string) => {
+    if (!isHidden(value, rawValue)) return repeated(text) ?? otherwise;
+    const own = written(value, rawValue);
+    return own === undefined ? otherwise : `"${own}"`;
+  };
+  const inIt = (count: number) => (count > 1 ? `the ${count} addresses in it` : 'the address in it');
+  const notOne = 'is not one email address as it is written';
+
+  // One sender: the first address that stands there.
+  const sender = readAddresses(a.from);
+  if (sender.unread.length) {
+    const first = sender.mailboxes[0]?.address;
+    const told = first === undefined || isHidden(a.from, raw.from) || !repeated(first) ? (sender.mailboxes.length > 1 ? 'the first address in it' : 'the address in it') : first;
+    warnings.push(
+      `${where}.from: ${shown(a.from, raw.from, String(a.from).trim().replace(/\s+/g, ' '), 'this value')} ${
+        first === undefined
+          ? 'is not an email address, and a message cannot be sent without one: this channel cannot send. Write it like "JourneyGuard <monitor@example.com>"'
+          : `${notOne}; mail is sent as ${told}. Write the address alone or as "JourneyGuard <address>"`
+      }`,
+    );
+  }
+
+  const values = [a.to].flat();
+  const rawValues = [raw.to].flat();
+  const advice = 'Write an address alone or as "Name <address>", and put a comma between two of them';
+  const nowhere = 'is not an email address, so no mail can go there. Write it like owner@example.com';
+  values.forEach((value, i) => {
+    const { mailboxes, unread } = readAddresses(value);
+    if (!unread.length) return;
+    const otherwise = values.length > 1 ? 'one of the entries' : 'this value';
+    if (isHidden(value, rawValues[i])) {
+      warnings.push(`${where}.to: ${shown(value, rawValues[i], '', otherwise)} ${mailboxes.length ? `${notOne}; mail goes to ${inIt(mailboxes.length)}. ${advice}` : nowhere}`);
+      return;
+    }
+    for (const { text, found } of unread) {
+      const told = found.some((one) => !repeated(one)) ? inIt(found.length) : listed(found);
+      warnings.push(`${where}.to: ${repeated(text) ?? otherwise} ${found.length ? `${notOne}; mail goes to ${told}. ${advice}` : nowhere}`);
+    }
+  });
+}
+
 function validateAlert(a: unknown, where: string, problems: string[], warnings: string[], rawAlert?: unknown): void {
   if (isTooDeep(a)) {
     problems.push(`${where}: this is indented one level too deep. Write every channel directly under "alerts:", with one dash: "- type: telegram" and its other settings below "type:". A channel that is defined in another place is written as its name: "- Client A"`);
@@ -278,9 +335,12 @@ function validateAlert(a: unknown, where: string, problems: string[], warnings: 
     case 'webhook':
       need(['url']);
       break;
-    case 'email':
+    case 'email': {
+      const before = problems.length;
       need(['smtp', 'from', 'to']);
+      if (problems.length === before) warnAddresses(a, where, warnings, rawAlert);
       break;
+    }
   }
   if (!isEmpty(a.language) && !LANGUAGES.includes(a.language as Language)) {
     // Older versions ignored this key: a file from before has to keep loading.

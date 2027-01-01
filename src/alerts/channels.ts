@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import nodemailer from 'nodemailer';
 import type { AlertConfig } from '../types.js';
 import type { AlertMessage } from './message.js';
+import { readAddresses } from './addresses.js';
 import { clean, redact, truncate } from '../util.js';
 
 /**
@@ -197,9 +198,13 @@ export async function sendEmail(cfg: AlertConfig, msg: AlertMessage, limitMs = S
   const attachments = msg.screenshotPath
     ? [{ filename: 'failure.png', path: msg.screenshotPath, cid: 'failure-screenshot' }]
     : [];
+  // The mail library refuses an entry that is not an address as it stands, and with such a sender the whole
+  // message. The addresses that stand in the entry are told all the same; what it can read goes out as written.
+  const sender = readAddresses(cfg.from);
+  const recipients = readAddresses(cfg.to);
   await transport.sendMail({
-    from: cfg.from,
-    to: Array.isArray(cfg.to) ? cfg.to.join(', ') : cfg.to,
+    from: sender.unread.length && sender.mailboxes[0] ? sender.mailboxes[0] : cfg.from,
+    to: recipients.unread.some((entry) => entry.found.length) ? recipients.mailboxes : Array.isArray(cfg.to) ? cfg.to.join(', ') : cfg.to,
     subject: msg.title,
     text: msg.text,
     html: msg.emailHtml,
