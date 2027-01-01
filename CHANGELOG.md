@@ -4,11 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-### Changed
-- Updated dependencies: nodemailer 11.4.1 and Playwright 1.66.1, which brings a newer Chromium.
+## [0.3.1] - 2027-01-02
+
+Email alerts reach every address you wrote, also when the comma between two of them is missing, and the checks run in a newer Chromium. Upgrading from 0.3.0 needs no changes to your `journeyguard.yml`. With the Compose file of 0.3, `docker compose pull && docker compose up -d` brings this version.
 
 ### Fixed
 - Email alerts: two addresses under `to:` with no comma between them, also on two lines without a dash, reached only the first one, and nobody was told. Every address in such an entry gets the message now, and `validate`, `run` and `start` name the entry in a warning and say how to write it. The same for words after an address, an address in quotation marks, and a `from:` written like that: the mail library that comes with this version refuses such entries, and JourneyGuard keeps sending to the addresses in them.
+- Email alerts: a mail server address that starts with `smtp://` and names port 465 is connected to with TLS, as that port expects. Until now such a channel timed out.
+
+### Changed
+- Updated dependencies: nodemailer 11.4.1 and Playwright 1.66.1, which brings a newer Chromium. With a Node.js install, run the `playwright install` line again after the upgrade.
 
 ## [0.3.0] - 2026-12-23
 
@@ -133,7 +138,8 @@ First public release.
 - Watchdog for frozen pages and frames and a deadline per step; the scheduler survives errors and storage failures; `run` and `check` exit with 1 when a journey fails and 2 when nothing could be checked.
 - The dashboard refuses to run on a public address without a strong password; "run now" is protected against cross-site requests; strict Content Security Policy. Extra headers are only sent to the monitored site.
 
-[Unreleased]: https://github.com/nxdpro/journeyguard/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/nxdpro/journeyguard/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/nxdpro/journeyguard/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nxdpro/journeyguard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/nxdpro/journeyguard/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/nxdpro/journeyguard/compare/v0.1.0...v0.1.1

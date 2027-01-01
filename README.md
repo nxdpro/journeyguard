@@ -53,7 +53,7 @@ Only check sites you own or are allowed to test.
 **Rather have us do it?** Send your shop's address to [info@nxdpro.com](mailto:info@nxdpro.com?subject=Free%20e-shop%20check) and we check it for free, or set up JourneyGuard and watch it for you.
 
 > [!NOTE]
-> **Early release (v0.3.0).** More than 900 automated tests, with dozens of simulated breakages and of healthy situations that only look broken, and checks on our own production sites.
+> **Early release (v0.3.1).** More than 900 automated tests, with dozens of simulated breakages and of healthy situations that only look broken, and checks on our own production sites.
 >
 > It was also run against real shops that we set up and broke on purpose: WooCommerce 11.3 and 11.4 (free themes, block and classic checkout), PrestaShop 9.2, OpenCart 4.1 and 3.0 (default themes), in English and Greek. No real payment provider was used there, only imitations, cash on delivery and bank transfer.
 >
@@ -202,7 +202,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: nxdpro/journeyguard@v0.3.0
+      - uses: nxdpro/journeyguard@v0.3.1
         with:
           url: https://your-shop.com
 ```
